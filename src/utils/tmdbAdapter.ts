@@ -103,9 +103,45 @@ export function adaptasiItemMulti(raw: RawMultiItem): ItemTontonan | null {
 }
 
 /**
- * Mengubah rincian lengkap film (Movie) menjadi DetailTontonan seragam.
+ * Menentukan teks sinopsis dan label catatan bahasa.
+ * Mengapa logika ini diletakkan di adapter:
+ * TMDB sering kali belum menyediakan sinopsis dalam Bahasa Indonesia (id-ID) untuk judul tertentu.
+ * Jika sinopsis id-ID kosong, adapter akan menggunakan sinopsis cadangan Bahasa Inggris (en-US)
+ * dan menyematkan label catatan "(Sinopsis dalam bahasa Inggris)" agar pengguna mendapatkan informasi yang jelas.
+ * Teks "Data belum tersedia" hanya akan ditampilkan jika sinopsis di kedua bahasa tersebut benar-benar kosong.
  */
-export function adaptasiDetailMovie(raw: RawMovieDetail): DetailTontonan {
+function tentukanSinopsis(
+  overviewId?: string | null,
+  overviewEn?: string | null
+): { sinopsis: string; catatanSinopsis: string | null } {
+  if (overviewId && overviewId.trim() !== '') {
+    return {
+      sinopsis: overviewId.trim(),
+      catatanSinopsis: null,
+    };
+  }
+
+  if (overviewEn && overviewEn.trim() !== '') {
+    return {
+      sinopsis: overviewEn.trim(),
+      catatanSinopsis: '(Sinopsis dalam bahasa Inggris)',
+    };
+  }
+
+  return {
+    sinopsis: TEKS_KOSONG,
+    catatanSinopsis: null,
+  };
+}
+
+/**
+ * Mengubah rincian lengkap film (Movie) menjadi DetailTontonan seragam.
+ * Menerima parameter opsional fallbackOverviewEn yang diambil jika sinopsis id-ID kosong.
+ */
+export function adaptasiDetailMovie(
+  raw: RawMovieDetail,
+  fallbackOverviewEn?: string | null
+): DetailTontonan {
   // Ambil sutradara dari crew dengan job === 'Director'
   const sutradaraList = raw.credits?.crew?.filter((kru) => kru.job === 'Director') || [];
   const sutradaraNama = sutradaraList.map((k) => k.name).join(', ') || TEKS_KOSONG;
@@ -130,6 +166,9 @@ export function adaptasiDetailMovie(raw: RawMovieDetail): DetailTontonan {
 
   const negaraAsal = raw.production_countries?.map((c) => c.name).join(', ') || TEKS_KOSONG;
 
+  // Tentukan sinopsis utama dan catatan bahasa
+  const { sinopsis, catatanSinopsis } = tentukanSinopsis(raw.overview, fallbackOverviewEn);
+
   return {
     id: raw.id,
     jenis: 'movie',
@@ -137,7 +176,8 @@ export function adaptasiDetailMovie(raw: RawMovieDetail): DetailTontonan {
     posterPath: getUrlPoster(raw.poster_path),
     tahun: ambilTahunDariTanggal(raw.release_date),
     rating: typeof raw.vote_average === 'number' ? Number(raw.vote_average.toFixed(1)) : 0,
-    sinopsis: raw.overview?.trim() || TEKS_KOSONG,
+    sinopsis,
+    catatanSinopsis,
     durasi: durasiTeks,
     sutradaraAtauKreator: sutradaraNama,
     tipePembuat: 'Sutradara',
@@ -151,8 +191,12 @@ export function adaptasiDetailMovie(raw: RawMovieDetail): DetailTontonan {
 
 /**
  * Mengubah rincian lengkap serial televisi (TV) menjadi DetailTontonan seragam.
+ * Menerima parameter opsional fallbackOverviewEn yang diambil jika sinopsis id-ID kosong.
  */
-export function adaptasiDetailTv(raw: RawTvDetail): DetailTontonan {
+export function adaptasiDetailTv(
+  raw: RawTvDetail,
+  fallbackOverviewEn?: string | null
+): DetailTontonan {
   // Ambil kreator serial dari created_by
   const kreatorList = raw.created_by || [];
   const kreatorNama = kreatorList.map((k) => k.name).join(', ') || TEKS_KOSONG;
@@ -182,6 +226,9 @@ export function adaptasiDetailTv(raw: RawTvDetail): DetailTontonan {
   const negaraList = raw.origin_country || raw.production_countries?.map((c) => c.name) || [];
   const negaraAsal = negaraList.join(', ') || TEKS_KOSONG;
 
+  // Tentukan sinopsis utama dan catatan bahasa
+  const { sinopsis, catatanSinopsis } = tentukanSinopsis(raw.overview, fallbackOverviewEn);
+
   return {
     id: raw.id,
     jenis: 'tv',
@@ -189,7 +236,8 @@ export function adaptasiDetailTv(raw: RawTvDetail): DetailTontonan {
     posterPath: getUrlPoster(raw.poster_path),
     tahun: ambilTahunDariTanggal(raw.first_air_date),
     rating: typeof raw.vote_average === 'number' ? Number(raw.vote_average.toFixed(1)) : 0,
-    sinopsis: raw.overview?.trim() || TEKS_KOSONG,
+    sinopsis,
+    catatanSinopsis,
     durasi: durasiTeks,
     sutradaraAtauKreator: kreatorNama,
     tipePembuat: 'Kreator',

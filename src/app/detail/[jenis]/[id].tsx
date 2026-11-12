@@ -220,6 +220,9 @@ export default function LayarDetailTontonan() {
             <View style={styles.bagianSinopsis}>
               <Text style={styles.subjudulBagian}>Sinopsis</Text>
               <Text style={styles.teksSinopsis}>{detail.sinopsis}</Text>
+              {detail.catatanSinopsis && (
+                <Text style={styles.teksCatatanSinopsis}>{detail.catatanSinopsis}</Text>
+              )}
             </View>
 
             {/* Bagian Daftar Pemeran Utama */}
@@ -473,6 +476,13 @@ const styles = StyleSheet.create({
     fontSize: UKURAN_FONT.isi,
     color: WARNA.teksUtama,
     lineHeight: 22,
+  },
+  teksCatatanSinopsis: {
+    fontFamily: FONT.regular,
+    fontSize: UKURAN_FONT.keterangan,
+    color: WARNA.teksSekunder,
+    fontStyle: 'italic',
+    marginTop: SPASI.s / 2,
   },
   bagianPemeran: {
     marginBottom: SPASI.l,

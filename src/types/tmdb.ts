@@ -53,6 +53,7 @@ export interface Genre {
  */
 export interface DetailTontonan extends ItemTontonan {
   sinopsis: string;
+  catatanSinopsis?: string | null;
   durasi: string;
   sutradaraAtauKreator: string;
   tipePembuat: 'Sutradara' | 'Kreator';

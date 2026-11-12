@@ -309,6 +309,12 @@ export async function ambilKategori(
 
 /**
  * US-02: Mengambil detail lengkap tontonan beserta credits (pemeran & kru).
+ * Mengapa ada permintaan tambahan language=en-US:
+ * TMDB sering kali belum memiliki terjemahan sinopsis berbahasa Indonesia (id-ID) untuk judul tertentu.
+ * Jika sinopsis id-ID kosong atau hanya spasi, fungsi ini akan melakukan permintaan tambahan
+ * dengan language=en-US (tetap dengan batas waktu timeout 10 detik dan AbortController).
+ * Jika sinopsis bahasa Inggris tersedia, teks tersebut akan diteruskan ke adapter agar pengguna
+ * tetap bisa membaca deskripsi tontonan disertai catatan khusus.
  */
 export async function ambilDetail(
   jenis: 'movie' | 'tv',
@@ -316,19 +322,55 @@ export async function ambilDetail(
   signal?: AbortSignal
 ): Promise<DetailTontonan> {
   if (jenis === 'movie') {
+    // 1. Ambil detail film utama berbahasa Indonesia (id-ID) beserta daftar pemain & kru
     const data = await tmdbFetch<RawMovieDetail>(
       `/movie/${id}`,
       { append_to_response: 'credits' },
       signal
     );
-    return adaptasiDetailMovie(data);
+
+    let sinopsisEn: string | null = null;
+
+    // 2. Jika sinopsis Indonesia kosong, ambil sinopsis bahasa Inggris sebagai fallback
+    if (!data.overview || data.overview.trim() === '') {
+      try {
+        const dataEn = await tmdbFetch<RawMovieDetail>(
+          `/movie/${id}`,
+          { language: 'en-US' },
+          signal
+        );
+        sinopsisEn = dataEn.overview?.trim() || null;
+      } catch {
+        // Jika panggilan fallback gagal, biarkan sinopsisEn tetap null agar adapter memakai placeholder
+      }
+    }
+
+    return adaptasiDetailMovie(data, sinopsisEn);
   } else {
+    // 1. Ambil detail serial TV utama berbahasa Indonesia (id-ID) beserta daftar pemain & kru
     const data = await tmdbFetch<RawTvDetail>(
       `/tv/${id}`,
       { append_to_response: 'credits' },
       signal
     );
-    return adaptasiDetailTv(data);
+
+    let sinopsisEn: string | null = null;
+
+    // 2. Jika sinopsis Indonesia kosong, ambil sinopsis bahasa Inggris sebagai fallback
+    if (!data.overview || data.overview.trim() === '') {
+      try {
+        const dataEn = await tmdbFetch<RawTvDetail>(
+          `/tv/${id}`,
+          { language: 'en-US' },
+          signal
+        );
+        sinopsisEn = dataEn.overview?.trim() || null;
+      } catch {
+        // Jika panggilan fallback gagal, biarkan sinopsisEn tetap null agar adapter memakai placeholder
+      }
+    }
+
+    return adaptasiDetailTv(data, sinopsisEn);
   }
 }
 
