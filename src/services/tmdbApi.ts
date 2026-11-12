@@ -211,7 +211,7 @@ export async function ambilKategori(
 
   if (kategori === 'anime') {
     // Anime: Bahasa Jepang (ja) + Genre Animasi (16)
-    // Diambil dari movie dan tv sekaligus, lalu digabungkan dan diurutkan berdasarkan popularitas
+    // Diambil dari movie dan tv sekaligus, lalu digabungkan dan diurutkan berdasarkan popularitas (popularity.desc)
     const [resMovie, resTv] = await Promise.all([
       tmdbFetch<RawPaginatedResponse<RawMovieItem>>(
         '/discover/movie',
@@ -239,13 +239,13 @@ export async function ambilKategori(
       ...resMovie.results.map(adaptasiItemMovie),
       ...resTv.results.map(adaptasiItemTv),
     ];
-    // Urutkan berdasarkan rating tertinggi untuk pengalaman pengguna terbaik
-    return gabungan.sort((a, b) => b.rating - a.rating);
+    // Urutkan gabungan movie + tv secara akurat berdasarkan popularitas tertinggi
+    return gabungan.sort((a, b) => (b.popularitas ?? 0) - (a.popularitas ?? 0));
   }
 
   if (kategori === 'donghua') {
     // Donghua: Bahasa Tionghoa (zh) + Genre Animasi (16)
-    // Diambil dari movie dan tv sekaligus
+    // Diambil dari movie dan tv sekaligus, lalu digabungkan dan diurutkan berdasarkan popularitas (popularity.desc)
     const [resMovie, resTv] = await Promise.all([
       tmdbFetch<RawPaginatedResponse<RawMovieItem>>(
         '/discover/movie',
@@ -273,16 +273,17 @@ export async function ambilKategori(
       ...resMovie.results.map(adaptasiItemMovie),
       ...resTv.results.map(adaptasiItemTv),
     ];
-    return gabungan.sort((a, b) => b.rating - a.rating);
+    // Urutkan gabungan movie + tv secara akurat berdasarkan popularitas tertinggi
+    return gabungan.sort((a, b) => (b.popularitas ?? 0) - (a.popularitas ?? 0));
   }
 
   if (kategori === 'drakor') {
-    // Drakor: Serial TV Korea (ko) tanpa genre animasi (without_genres=16)
+    // Drakor: Serial TV Korea (ko) tanpa genre animasi (16), berita (10763), reality (10764), dan talk show (10767)
     const data = await tmdbFetch<RawPaginatedResponse<RawTvItem>>(
       '/discover/tv',
       {
         with_original_language: 'ko',
-        without_genres: '16',
+        without_genres: '16,10763,10764,10767',
         sort_by: 'popularity.desc',
         page: halaman,
       },
@@ -291,18 +292,15 @@ export async function ambilKategori(
     return data.results.map(adaptasiItemTv);
   }
 
-  // Default 'semua': Gabungan film populer & serial TV populer
+  // Default 'semua': Gabungan film populer & serial TV populer, diurutkan berdasarkan popularitas
   const [popMovie, popTv] = await Promise.all([
     ambilPopuler('movie', halaman, signal),
     ambilPopuler('tv', halaman, signal),
   ]);
 
-  const hasilSemua: ItemTontonan[] = [];
-  const maxLen = Math.max(popMovie.length, popTv.length);
-  for (let i = 0; i < maxLen; i++) {
-    if (i < popMovie.length) hasilSemua.push(popMovie[i]);
-    if (i < popTv.length) hasilSemua.push(popTv[i]);
-  }
+  const hasilSemua: ItemTontonan[] = [...popMovie, ...popTv].sort(
+    (a, b) => (b.popularitas ?? 0) - (a.popularitas ?? 0)
+  );
   return hasilSemua;
 }
 

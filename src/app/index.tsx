@@ -237,12 +237,12 @@ export default function BerandaScreen() {
             <View style={styles.headerBagian}>
               <Text style={styles.judulBagian}>
                 {kategoriAktif === 'film'
-                  ? 'Koleksi Film'
+                  ? 'Film Populer'
                   : kategoriAktif === 'anime'
-                  ? 'Koleksi Anime Populer'
+                  ? 'Anime Populer'
                   : kategoriAktif === 'donghua'
-                  ? 'Koleksi Donghua Populer'
-                  : 'Koleksi Drama Korea (Drakor)'}
+                  ? 'Donghua Populer'
+                  : 'Drakor Populer'}
               </Text>
             </View>
 

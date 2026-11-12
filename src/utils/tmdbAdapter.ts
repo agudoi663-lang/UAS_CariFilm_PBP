@@ -54,6 +54,7 @@ export function adaptasiItemMovie(raw: RawMovieItem): ItemTontonan {
     posterPath: getUrlPoster(raw.poster_path),
     tahun: ambilTahunDariTanggal(raw.release_date),
     rating: typeof raw.vote_average === 'number' ? Number(raw.vote_average.toFixed(1)) : 0,
+    popularitas: typeof raw.popularity === 'number' ? raw.popularity : 0,
   };
 }
 
@@ -68,6 +69,7 @@ export function adaptasiItemTv(raw: RawTvItem): ItemTontonan {
     posterPath: getUrlPoster(raw.poster_path),
     tahun: ambilTahunDariTanggal(raw.first_air_date),
     rating: typeof raw.vote_average === 'number' ? Number(raw.vote_average.toFixed(1)) : 0,
+    popularitas: typeof raw.popularity === 'number' ? raw.popularity : 0,
   };
 }
 
@@ -84,6 +86,7 @@ export function adaptasiItemMulti(raw: RawMultiItem): ItemTontonan | null {
       posterPath: getUrlPoster(raw.poster_path),
       tahun: ambilTahunDariTanggal(raw.release_date),
       rating: typeof raw.vote_average === 'number' ? Number(raw.vote_average.toFixed(1)) : 0,
+      popularitas: typeof raw.popularity === 'number' ? raw.popularity : 0,
     };
   }
 
@@ -95,6 +98,7 @@ export function adaptasiItemMulti(raw: RawMultiItem): ItemTontonan | null {
       posterPath: getUrlPoster(raw.poster_path),
       tahun: ambilTahunDariTanggal(raw.first_air_date),
       rating: typeof raw.vote_average === 'number' ? Number(raw.vote_average.toFixed(1)) : 0,
+      popularitas: typeof raw.popularity === 'number' ? raw.popularity : 0,
     };
   }
 

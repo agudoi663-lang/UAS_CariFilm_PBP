@@ -28,6 +28,7 @@ export interface ItemTontonan {
   posterPath: string | null;
   tahun: string;
   rating: number;
+  popularitas?: number;
 }
 
 /**
