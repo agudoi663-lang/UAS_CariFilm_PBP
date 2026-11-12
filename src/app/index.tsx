@@ -2,7 +2,7 @@
 // Rute Beranda (/):
 // 1. Kolom pencarian (meneruskan teks ke /search?q=...).
 // 2. Tab Kategori tontonan (Semua, Film, Anime, Donghua, Drakor).
-// 3. Pada tab Semua: Menampilkan daftar Sedang Tayang (dengan toggle ID vs Global), Populer, dan Pintasan Genre.
+// 3. Pada tab Semua: Menampilkan daftar Sedang Tayang (data global), Populer, dan Pintasan Genre.
 // 4. Pada tab spesifik: Menampilkan hasil discover kategori terkait dalam grid responsif.
 
 import React, { useCallback, useEffect, useState } from 'react';
@@ -39,7 +39,6 @@ export default function BerandaScreen() {
   const [kategoriAktif, setKategoriAktif] = useState<KategoriTab>('semua');
 
   // State daftar sedang tayang (tab Semua)
-  const [wilayahSedangTayang, setWilayahSedangTayang] = useState<'ID' | undefined>('ID');
   const [daftarSedangTayang, setDaftarSedangTayang] = useState<ItemTontonan[]>([]);
   const [loadingSedangTayang, setLoadingSedangTayang] = useState(false);
   const [errorSedangTayang, setErrorSedangTayang] = useState<string | null>(null);
@@ -70,14 +69,14 @@ export default function BerandaScreen() {
     setLoadingSedangTayang(true);
     setErrorSedangTayang(null);
     try {
-      const data = await ambilSedangTayang(wilayahSedangTayang);
+      const data = await ambilSedangTayang();
       setDaftarSedangTayang(data.slice(0, 8)); // Ambil 8 tontonan pertama
     } catch (err) {
       setErrorSedangTayang(err instanceof Error ? err.message : 'Gagal memuat film sedang tayang.');
     } finally {
       setLoadingSedangTayang(false);
     }
-  }, [wilayahSedangTayang]);
+  }, []);
 
   // Muat data populer
   const muatPopuler = useCallback(async () => {
@@ -189,42 +188,6 @@ export default function BerandaScreen() {
                 <View style={styles.wadahJudulBagian}>
                   <Ionicons name="play-circle-outline" size={20} color={WARNA.aksen} />
                   <Text style={styles.judulBagian}>Sedang Tayang</Text>
-                </View>
-
-                {/* Toggle Wilayah: Indonesia vs Global */}
-                <View style={styles.saklarWilayah}>
-                  <Pressable
-                    style={[
-                      styles.tombolWilayah,
-                      wilayahSedangTayang === 'ID' && styles.tombolWilayahAktif,
-                    ]}
-                    onPress={() => setWilayahSedangTayang('ID')}
-                  >
-                    <Text
-                      style={[
-                        styles.teksWilayah,
-                        wilayahSedangTayang === 'ID' && styles.teksWilayahAktif,
-                      ]}
-                    >
-                      Indonesia
-                    </Text>
-                  </Pressable>
-                  <Pressable
-                    style={[
-                      styles.tombolWilayah,
-                      wilayahSedangTayang === undefined && styles.tombolWilayahAktif,
-                    ]}
-                    onPress={() => setWilayahSedangTayang(undefined)}
-                  >
-                    <Text
-                      style={[
-                        styles.teksWilayah,
-                        wilayahSedangTayang === undefined && styles.teksWilayahAktif,
-                      ]}
-                    >
-                      Global
-                    </Text>
-                  </Pressable>
                 </View>
               </View>
 
@@ -396,30 +359,6 @@ const styles = StyleSheet.create({
   judulBagian: {
     fontFamily: FONT.semiBold,
     fontSize: UKURAN_FONT.judulBagian,
-    color: WARNA.teksUtama,
-  },
-  saklarWilayah: {
-    flexDirection: 'row',
-    backgroundColor: WARNA.kartu,
-    borderRadius: RADIUS.kapsul,
-    borderWidth: 1,
-    borderColor: WARNA.garisTepi,
-    padding: 2,
-  },
-  tombolWilayah: {
-    paddingVertical: 4,
-    paddingHorizontal: SPASI.m,
-    borderRadius: RADIUS.kapsul,
-  },
-  tombolWilayahAktif: {
-    backgroundColor: WARNA.aksen,
-  },
-  teksWilayah: {
-    fontFamily: FONT.semiBold,
-    fontSize: UKURAN_FONT.keterangan,
-    color: WARNA.teksSekunder,
-  },
-  teksWilayahAktif: {
     color: WARNA.teksUtama,
   },
   ditekan: {

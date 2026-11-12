@@ -146,17 +146,16 @@ export async function cariMulti(
 }
 
 /**
- * US-03: Mengambil daftar film yang sedang tayang di bioskop.
- * Mendukung filter wilayah Indonesia (region=ID) atau Global (tanpa parameter region).
+ * US-03: Mengambil daftar film yang sedang tayang di bioskop secara global.
+ * Memanggil endpoint /movie/now_playing tanpa parameter region.
  */
 export async function ambilSedangTayang(
-  wilayah?: 'ID',
   halaman = 1,
   signal?: AbortSignal
 ): Promise<ItemTontonan[]> {
   const data = await tmdbFetch<RawPaginatedResponse<RawMovieItem>>(
     '/movie/now_playing',
-    { page: halaman, region: wilayah },
+    { page: halaman },
     signal
   );
 
