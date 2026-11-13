@@ -1,7 +1,8 @@
 // src/services/tmdbApi.ts
 // Modul komunikasi jaringan ke TMDB API v3.
 // Menyertakan manajemen timeout 10 detik, AbortController untuk mencegah race condition,
-// dan verifikasi keberadaan API Key dari variabel lingkungan (.env).
+// verifikasi keberadaan API Key dari variabel lingkungan (.env),
+// dan pemanggilan paralel language=en-US untuk memastikan seluruh judul tontonan beraksara Latin (ABC).
 
 import {
   DetailTontonan,
@@ -16,6 +17,7 @@ import {
   RawTvDetail,
   RawTvItem,
 } from '@/types/tmdb';
+import { apakahAksaraLatin } from '@/utils/latinHelper';
 import {
   adaptasiDetailMovie,
   adaptasiDetailTv,
@@ -54,8 +56,9 @@ async function tmdbFetch<T>(
   // Susun query parameter
   const queryParams = new URLSearchParams();
   queryParams.set('api_key', apiKey);
-  queryParams.set('language', 'id-ID'); // Bahasa Indonesia wajib
+  queryParams.set('language', 'id-ID'); // Bahasa Indonesia wajib sebagai default
 
+  // Menimpa atau menambahkan parameter (misal language=en-US jika disediakan)
   Object.entries(params).forEach(([kunci, nilai]) => {
     if (nilai !== undefined && nilai !== null && nilai !== '') {
       queryParams.set(kunci, String(nilai));
@@ -118,8 +121,71 @@ async function tmdbFetch<T>(
 }
 
 /**
+ * Memanggil endpoint daftar film (movie) TMDB dalam bahasa Indonesia (id-ID) dan bahasa Inggris (en-US) secara paralel.
+ * Mengapa paralel: TMDB sering mengembalikan judul asli (Hangul, Hanzi, Kana) saat language=id-ID bila terjemahan
+ * Indonesia belum ada. Dengan mengambil versi en-US secara bersamaan (Promise.all), kita mendapatkan judul Latin resmi.
+ * Bila panggilan en-US gagal atau batas waktu habis, fungsi tetap mengembalikan hasil id-ID tanpa menggagalkan seluruh daftar.
+ */
+async function ambilMovieDenganJudulEn(
+  endpoint: string,
+  params: Record<string, string | number | undefined> = {},
+  signal?: AbortSignal
+): Promise<ItemTontonan[]> {
+  const [dataId, dataEn] = await Promise.all([
+    tmdbFetch<RawPaginatedResponse<RawMovieItem>>(endpoint, params, signal),
+    tmdbFetch<RawPaginatedResponse<RawMovieItem>>(
+      endpoint,
+      { ...params, language: 'en-US' },
+      signal
+    ).catch(() => null),
+  ]);
+
+  const mapJudulEn = new Map<number, string>();
+  if (dataEn?.results) {
+    dataEn.results.forEach((item) => {
+      if (item.id && item.title) {
+        mapJudulEn.set(item.id, item.title);
+      }
+    });
+  }
+
+  return dataId.results.map((item) => adaptasiItemMovie(item, mapJudulEn.get(item.id)));
+}
+
+/**
+ * Memanggil endpoint daftar serial TV TMDB dalam bahasa Indonesia (id-ID) dan bahasa Inggris (en-US) secara paralel.
+ * Menggabungkan judul en-US berdasarkan ID untuk memastikan judul selalu beraksara Latin (ABC).
+ */
+async function ambilTvDenganJudulEn(
+  endpoint: string,
+  params: Record<string, string | number | undefined> = {},
+  signal?: AbortSignal
+): Promise<ItemTontonan[]> {
+  const [dataId, dataEn] = await Promise.all([
+    tmdbFetch<RawPaginatedResponse<RawTvItem>>(endpoint, params, signal),
+    tmdbFetch<RawPaginatedResponse<RawTvItem>>(
+      endpoint,
+      { ...params, language: 'en-US' },
+      signal
+    ).catch(() => null),
+  ]);
+
+  const mapJudulEn = new Map<number, string>();
+  if (dataEn?.results) {
+    dataEn.results.forEach((item) => {
+      if (item.id && item.name) {
+        mapJudulEn.set(item.id, item.name);
+      }
+    });
+  }
+
+  return dataId.results.map((item) => adaptasiItemTv(item, mapJudulEn.get(item.id)));
+}
+
+/**
  * US-01: Pencarian Multi (/search/multi).
  * Menyaring hanya hasil dengan media_type 'movie' dan 'tv' (menghilangkan person).
+ * Mengambil versi id-ID dan en-US secara paralel agar judul berbahasa Latin selalu tersedia.
  */
 export async function cariMulti(
   query: string,
@@ -128,15 +194,34 @@ export async function cariMulti(
 ): Promise<ItemTontonan[]> {
   if (!query || query.trim() === '') return [];
 
-  const data = await tmdbFetch<RawPaginatedResponse<RawMultiItem>>(
-    '/search/multi',
-    { query: query.trim(), page: halaman, include_adult: 'false' },
-    signal
-  );
+  const params = { query: query.trim(), page: halaman, include_adult: 'false' };
+
+  const [dataId, dataEn] = await Promise.all([
+    tmdbFetch<RawPaginatedResponse<RawMultiItem>>('/search/multi', params, signal),
+    tmdbFetch<RawPaginatedResponse<RawMultiItem>>(
+      '/search/multi',
+      { ...params, language: 'en-US' },
+      signal
+    ).catch(() => null),
+  ]);
+
+  // Petakan judul bahasa Inggris dengan kunci gabungan jenis dan ID
+  const mapJudulEn = new Map<string, string>();
+  if (dataEn?.results) {
+    dataEn.results.forEach((item) => {
+      if (item.id && item.media_type) {
+        const judul = item.media_type === 'movie' ? item.title : item.name;
+        if (judul) {
+          mapJudulEn.set(`${item.media_type}_${item.id}`, judul);
+        }
+      }
+    });
+  }
 
   const daftarHasil: ItemTontonan[] = [];
-  data.results.forEach((item) => {
-    const diadaptasi = adaptasiItemMulti(item);
+  dataId.results.forEach((item) => {
+    const judulEn = item.media_type ? mapJudulEn.get(`${item.media_type}_${item.id}`) : undefined;
+    const diadaptasi = adaptasiItemMulti(item, judulEn);
     if (diadaptasi) {
       daftarHasil.push(diadaptasi);
     }
@@ -147,23 +232,17 @@ export async function cariMulti(
 
 /**
  * US-03: Mengambil daftar film yang sedang tayang di bioskop secara global.
- * Memanggil endpoint /movie/now_playing tanpa parameter region.
+ * Memanggil endpoint /movie/now_playing tanpa parameter region, dengan judul Latin via panggilan paralel.
  */
 export async function ambilSedangTayang(
   halaman = 1,
   signal?: AbortSignal
 ): Promise<ItemTontonan[]> {
-  const data = await tmdbFetch<RawPaginatedResponse<RawMovieItem>>(
-    '/movie/now_playing',
-    { page: halaman },
-    signal
-  );
-
-  return data.results.map(adaptasiItemMovie);
+  return ambilMovieDenganJudulEn('/movie/now_playing', { page: halaman }, signal);
 }
 
 /**
- * US-03: Mengambil daftar film atau serial TV populer.
+ * US-03: Mengambil daftar film atau serial TV populer dengan judul beraksara Latin.
  */
 export async function ambilPopuler(
   jenis: 'movie' | 'tv',
@@ -171,25 +250,16 @@ export async function ambilPopuler(
   signal?: AbortSignal
 ): Promise<ItemTontonan[]> {
   if (jenis === 'movie') {
-    const data = await tmdbFetch<RawPaginatedResponse<RawMovieItem>>(
-      '/movie/popular',
-      { page: halaman },
-      signal
-    );
-    return data.results.map(adaptasiItemMovie);
+    return ambilMovieDenganJudulEn('/movie/popular', { page: halaman }, signal);
   } else {
-    const data = await tmdbFetch<RawPaginatedResponse<RawTvItem>>(
-      '/tv/popular',
-      { page: halaman },
-      signal
-    );
-    return data.results.map(adaptasiItemTv);
+    return ambilTvDenganJudulEn('/tv/popular', { page: halaman }, signal);
   }
 }
 
 /**
  * US-04: Mengambil tontonan berdasarkan Tab Kategori di Beranda.
  * Menangani aturan khusus untuk Anime, Donghua, Drakor, dan Film.
+ * Semua hasil diurutkan dengan sort_by=popularity.desc (untuk gabungan movie + tv, diurutkan sisi klien).
  */
 export async function ambilKategori(
   kategori: KategoriTab,
@@ -197,7 +267,7 @@ export async function ambilKategori(
   signal?: AbortSignal
 ): Promise<ItemTontonan[]> {
   if (kategori === 'film') {
-    const data = await tmdbFetch<RawPaginatedResponse<RawMovieItem>>(
+    return ambilMovieDenganJudulEn(
       '/discover/movie',
       {
         page: halaman,
@@ -206,14 +276,13 @@ export async function ambilKategori(
       },
       signal
     );
-    return data.results.map(adaptasiItemMovie);
   }
 
   if (kategori === 'anime') {
     // Anime: Bahasa Jepang (ja) + Genre Animasi (16)
-    // Diambil dari movie dan tv sekaligus, lalu digabungkan dan diurutkan berdasarkan popularitas (popularity.desc)
+    // Diambil dari movie dan tv sekaligus secara paralel, lalu digabungkan dan diurutkan berdasarkan popularitas
     const [resMovie, resTv] = await Promise.all([
-      tmdbFetch<RawPaginatedResponse<RawMovieItem>>(
+      ambilMovieDenganJudulEn(
         '/discover/movie',
         {
           with_original_language: 'ja',
@@ -223,7 +292,7 @@ export async function ambilKategori(
         },
         signal
       ),
-      tmdbFetch<RawPaginatedResponse<RawTvItem>>(
+      ambilTvDenganJudulEn(
         '/discover/tv',
         {
           with_original_language: 'ja',
@@ -235,19 +304,16 @@ export async function ambilKategori(
       ),
     ]);
 
-    const gabungan: ItemTontonan[] = [
-      ...resMovie.results.map(adaptasiItemMovie),
-      ...resTv.results.map(adaptasiItemTv),
-    ];
+    const gabungan: ItemTontonan[] = [...resMovie, ...resTv];
     // Urutkan gabungan movie + tv secara akurat berdasarkan popularitas tertinggi
     return gabungan.sort((a, b) => (b.popularitas ?? 0) - (a.popularitas ?? 0));
   }
 
   if (kategori === 'donghua') {
     // Donghua: Bahasa Tionghoa (zh) + Genre Animasi (16)
-    // Diambil dari movie dan tv sekaligus, lalu digabungkan dan diurutkan berdasarkan popularitas (popularity.desc)
+    // Diambil dari movie dan tv sekaligus secara paralel, lalu digabungkan dan diurutkan berdasarkan popularitas
     const [resMovie, resTv] = await Promise.all([
-      tmdbFetch<RawPaginatedResponse<RawMovieItem>>(
+      ambilMovieDenganJudulEn(
         '/discover/movie',
         {
           with_original_language: 'zh',
@@ -257,7 +323,7 @@ export async function ambilKategori(
         },
         signal
       ),
-      tmdbFetch<RawPaginatedResponse<RawTvItem>>(
+      ambilTvDenganJudulEn(
         '/discover/tv',
         {
           with_original_language: 'zh',
@@ -269,17 +335,14 @@ export async function ambilKategori(
       ),
     ]);
 
-    const gabungan: ItemTontonan[] = [
-      ...resMovie.results.map(adaptasiItemMovie),
-      ...resTv.results.map(adaptasiItemTv),
-    ];
+    const gabungan: ItemTontonan[] = [...resMovie, ...resTv];
     // Urutkan gabungan movie + tv secara akurat berdasarkan popularitas tertinggi
     return gabungan.sort((a, b) => (b.popularitas ?? 0) - (a.popularitas ?? 0));
   }
 
   if (kategori === 'drakor') {
     // Drakor: Serial TV Korea (ko) tanpa genre animasi (16), berita (10763), reality (10764), dan talk show (10767)
-    const data = await tmdbFetch<RawPaginatedResponse<RawTvItem>>(
+    return ambilTvDenganJudulEn(
       '/discover/tv',
       {
         with_original_language: 'ko',
@@ -289,7 +352,6 @@ export async function ambilKategori(
       },
       signal
     );
-    return data.results.map(adaptasiItemTv);
   }
 
   // Default 'semua': Gabungan film populer & serial TV populer, diurutkan berdasarkan popularitas
@@ -306,12 +368,12 @@ export async function ambilKategori(
 
 /**
  * US-02: Mengambil detail lengkap tontonan beserta credits (pemeran & kru).
- * Mengapa ada permintaan tambahan language=en-US:
- * TMDB sering kali belum memiliki terjemahan sinopsis berbahasa Indonesia (id-ID) untuk judul tertentu.
- * Jika sinopsis id-ID kosong atau hanya spasi, fungsi ini akan melakukan permintaan tambahan
- * dengan language=en-US (tetap dengan batas waktu timeout 10 detik dan AbortController).
- * Jika sinopsis bahasa Inggris tersedia, teks tersebut akan diteruskan ke adapter agar pengguna
- * tetap bisa membaca deskripsi tontonan disertai catatan khusus.
+ * Mengapa ada permintaan tambahan language=en-US yang digabungkan:
+ * 1. TMDB sering kali belum memiliki terjemahan sinopsis berbahasa Indonesia (id-ID) untuk judul tertentu.
+ * 2. TMDB sering memberikan judul beraksara asing (Hangul, Hanzi, Kana) jika terjemahan Indonesia kosong.
+ * Jika sinopsis id-ID kosong atau judul belum beraksara Latin, fungsi ini melakukan satu panggilan tambahan
+ * language=en-US untuk sekaligus memperoleh sinopsis cadangan dan judul bahasa Inggris (tanpa permintaan duplikat).
+ * Bila panggilan en-US gagal, proses tetap berjalan aman dengan memanfaatkan romanisasi judul dan sinopsis fallback.
  */
 export async function ambilDetail(
   jenis: 'movie' | 'tv',
@@ -326,23 +388,32 @@ export async function ambilDetail(
       signal
     );
 
-    let sinopsisEn: string | null = null;
+    const butuhSinopsisEn = !data.overview || data.overview.trim() === '';
+    const butuhJudulEn = !apakahAksaraLatin(data.title);
 
-    // 2. Jika sinopsis Indonesia kosong, ambil sinopsis bahasa Inggris sebagai fallback
-    if (!data.overview || data.overview.trim() === '') {
+    let sinopsisEn: string | null = null;
+    let judulEn: string | null = null;
+
+    // 2. Jika butuh sinopsis atau judul bahasa Inggris, panggil endpoint en-US dalam SATU permintaan efisien
+    if (butuhSinopsisEn || butuhJudulEn) {
       try {
         const dataEn = await tmdbFetch<RawMovieDetail>(
           `/movie/${id}`,
           { language: 'en-US' },
           signal
         );
-        sinopsisEn = dataEn.overview?.trim() || null;
+        if (butuhSinopsisEn) {
+          sinopsisEn = dataEn.overview?.trim() || null;
+        }
+        if (dataEn.title && apakahAksaraLatin(dataEn.title)) {
+          judulEn = dataEn.title.trim();
+        }
       } catch {
-        // Jika panggilan fallback gagal, biarkan sinopsisEn tetap null agar adapter memakai placeholder
+        // Jika panggilan fallback gagal, biarkan tetap null agar adapter memakai placeholder atau romanisasi
       }
     }
 
-    return adaptasiDetailMovie(data, sinopsisEn);
+    return adaptasiDetailMovie(data, sinopsisEn, judulEn);
   } else {
     // 1. Ambil detail serial TV utama berbahasa Indonesia (id-ID) beserta daftar pemain & kru
     const data = await tmdbFetch<RawTvDetail>(
@@ -351,23 +422,32 @@ export async function ambilDetail(
       signal
     );
 
-    let sinopsisEn: string | null = null;
+    const butuhSinopsisEn = !data.overview || data.overview.trim() === '';
+    const butuhJudulEn = !apakahAksaraLatin(data.name);
 
-    // 2. Jika sinopsis Indonesia kosong, ambil sinopsis bahasa Inggris sebagai fallback
-    if (!data.overview || data.overview.trim() === '') {
+    let sinopsisEn: string | null = null;
+    let judulEn: string | null = null;
+
+    // 2. Jika butuh sinopsis atau judul bahasa Inggris, panggil endpoint en-US dalam SATU permintaan efisien
+    if (butuhSinopsisEn || butuhJudulEn) {
       try {
         const dataEn = await tmdbFetch<RawTvDetail>(
           `/tv/${id}`,
           { language: 'en-US' },
           signal
         );
-        sinopsisEn = dataEn.overview?.trim() || null;
+        if (butuhSinopsisEn) {
+          sinopsisEn = dataEn.overview?.trim() || null;
+        }
+        if (dataEn.name && apakahAksaraLatin(dataEn.name)) {
+          judulEn = dataEn.name.trim();
+        }
       } catch {
-        // Jika panggilan fallback gagal, biarkan sinopsisEn tetap null agar adapter memakai placeholder
+        // Jika panggilan fallback gagal, biarkan tetap null agar adapter memakai placeholder atau romanisasi
       }
     }
 
-    return adaptasiDetailTv(data, sinopsisEn);
+    return adaptasiDetailTv(data, sinopsisEn, judulEn);
   }
 }
 
@@ -392,7 +472,8 @@ export async function ambilDaftarGenre(
 
 /**
  * US-05 & US-06: Mengambil data tontonan berdasarkan genre dan opsi filter tahun.
- * Untuk urutan A-Z/Z-A, kita mengambil 3 halaman pertama (hingga 60 item) agar pengurutan alfabetis di sisi klien lengkap.
+ * Untuk urutan A-Z/Z-A, kita mengambil 3 halaman pertama (hingga 60 item) secara paralel,
+ * sekaligus memanggil versi language=en-US agar seluruh judul tontonan beraksara Latin.
  */
 export async function ambilTontonanGenre(
   jenis: 'movie' | 'tv',
@@ -417,25 +498,46 @@ export async function ambilTontonanGenre(
     }
   }
 
-  // Muat hingga 3 halaman secara paralel untuk mendapatkan kumpulan data yang cukup bagi pengurutan & pengelompokan
+  // Muat hingga 3 halaman secara paralel untuk id-ID dan en-US
   const halamanPromises = [1, 2, 3].map((page) =>
-    tmdbFetch<RawPaginatedResponse<RawMovieItem | RawTvItem>>(
-      endpoint,
-      { ...baseParams, page },
-      signal
-    ).catch(() => ({ results: [], total_pages: 1 } as unknown as RawPaginatedResponse<RawMovieItem | RawTvItem>))
+    Promise.all([
+      tmdbFetch<RawPaginatedResponse<RawMovieItem | RawTvItem>>(
+        endpoint,
+        { ...baseParams, page },
+        signal
+      ).catch(() => ({ results: [], total_pages: 1 } as unknown as RawPaginatedResponse<RawMovieItem | RawTvItem>)),
+      tmdbFetch<RawPaginatedResponse<RawMovieItem | RawTvItem>>(
+        endpoint,
+        { ...baseParams, page, language: 'en-US' },
+        signal
+      ).catch(() => null),
+    ])
   );
 
   const responses = await Promise.all(halamanPromises);
-  const totalPages = responses[0]?.total_pages || 1;
+  const totalPages = responses[0]?.[0]?.total_pages || 1;
+
+  // Petakan judul bahasa Inggris berdasarkan id
+  const mapJudulEn = new Map<number, string>();
+  responses.forEach(([, resEn]) => {
+    if (resEn?.results) {
+      resEn.results.forEach((item) => {
+        const title = (item as RawMovieItem).title || (item as RawTvItem).name;
+        if (item.id && title) {
+          mapJudulEn.set(item.id, title);
+        }
+      });
+    }
+  });
 
   const semuaItem: ItemTontonan[] = [];
-  responses.forEach((res) => {
-    res.results.forEach((item) => {
+  responses.forEach(([resId]) => {
+    resId.results.forEach((item) => {
+      const judulEn = mapJudulEn.get(item.id);
       if (jenis === 'movie') {
-        semuaItem.push(adaptasiItemMovie(item as RawMovieItem));
+        semuaItem.push(adaptasiItemMovie(item as RawMovieItem, judulEn));
       } else {
-        semuaItem.push(adaptasiItemTv(item as RawTvItem));
+        semuaItem.push(adaptasiItemTv(item as RawTvItem, judulEn));
       }
     });
   });
@@ -446,6 +548,7 @@ export async function ambilTontonanGenre(
 /**
  * US-05: Mengambil 1 tontonan acak pada genre dan filter tahun aktif.
  * Mengikuti aturan proposal: batasi total_pages hingga 500, pilih 1 halaman acak, lalu pilih 1 judul acak.
+ * Memastikan judul beraksara Latin melalui adapter dan fallback en-US bila diperlukan.
  */
 export async function ambilTontonanAcak(
   jenis: 'movie' | 'tv',
@@ -497,7 +600,24 @@ export async function ambilTontonanAcak(
   const indeksAcak = Math.floor(Math.random() * hasilList.length);
   const itemTerpilih = hasilList[indeksAcak];
 
+  // Periksa apakah judul perlu fallback bahasa Inggris
+  let judulEn: string | null = null;
+  const judulMentah =
+    jenis === 'movie' ? (itemTerpilih as RawMovieItem).title : (itemTerpilih as RawTvItem).name;
+  if (!apakahAksaraLatin(judulMentah)) {
+    try {
+      const itemDetailEn = await tmdbFetch<{ title?: string; name?: string }>(
+        `/${jenis}/${itemTerpilih.id}`,
+        { language: 'en-US' },
+        signal
+      );
+      judulEn = (jenis === 'movie' ? itemDetailEn.title : itemDetailEn.name) || null;
+    } catch {
+      // Abaikan jika gagal, adapter akan meromanisasi judul asli
+    }
+  }
+
   return jenis === 'movie'
-    ? adaptasiItemMovie(itemTerpilih as RawMovieItem)
-    : adaptasiItemTv(itemTerpilih as RawTvItem);
+    ? adaptasiItemMovie(itemTerpilih as RawMovieItem, judulEn)
+    : adaptasiItemTv(itemTerpilih as RawTvItem, judulEn);
 }

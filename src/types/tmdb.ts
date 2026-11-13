@@ -53,6 +53,7 @@ export interface Genre {
  * Model rincian lengkap untuk halaman detail (/detail/:jenis/:id).
  */
 export interface DetailTontonan extends ItemTontonan {
+  judulAsli?: string | null;
   sinopsis: string;
   catatanSinopsis?: string | null;
   durasi: string;
@@ -74,6 +75,7 @@ export interface DetailTontonan extends ItemTontonan {
 export interface RawMovieItem {
   id: number;
   title: string;
+  original_title?: string;
   poster_path: string | null;
   release_date?: string;
   vote_average: number;
@@ -83,6 +85,7 @@ export interface RawMovieItem {
 export interface RawTvItem {
   id: number;
   name: string;
+  original_name?: string;
   poster_path: string | null;
   first_air_date?: string;
   vote_average: number;
@@ -93,7 +96,9 @@ export interface RawMultiItem {
   id: number;
   media_type: 'movie' | 'tv' | 'person';
   title?: string;
+  original_title?: string;
   name?: string;
+  original_name?: string;
   poster_path?: string | null;
   release_date?: string;
   first_air_date?: string;
@@ -130,6 +135,7 @@ export interface RawGenreItem {
 export interface RawMovieDetail {
   id: number;
   title: string;
+  original_title?: string;
   overview: string;
   poster_path: string | null;
   release_date: string;
@@ -148,6 +154,7 @@ export interface RawMovieDetail {
 export interface RawTvDetail {
   id: number;
   name: string;
+  original_name?: string;
   overview: string;
   poster_path: string | null;
   first_air_date: string;

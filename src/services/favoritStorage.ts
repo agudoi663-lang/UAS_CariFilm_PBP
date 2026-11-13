@@ -4,6 +4,7 @@
 
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { ItemTontonan, JenisTontonan } from '@/types/tmdb';
+import { pilihJudulLatin } from '@/utils/latinHelper';
 
 const STORAGE_KEY = '@carifilm_favorit_v1';
 
@@ -15,7 +16,12 @@ export async function ambilSemuaFavorit(): Promise<ItemTontonan[]> {
     const dataJson = await AsyncStorage.getItem(STORAGE_KEY);
     if (!dataJson) return [];
     const parsed: ItemTontonan[] = JSON.parse(dataJson);
-    return Array.isArray(parsed) ? parsed : [];
+    if (!Array.isArray(parsed)) return [];
+    // Pastikan seluruh judul yang tersimpan tetap tampil dalam huruf Latin saat dimuat
+    return parsed.map((item) => ({
+      ...item,
+      judul: pilihJudulLatin(item.judul, null, item.judul),
+    }));
   } catch (error) {
     console.error('Gagal membaca data favorit dari AsyncStorage:', error);
     return [];
@@ -25,13 +31,18 @@ export async function ambilSemuaFavorit(): Promise<ItemTontonan[]> {
 /**
  * Menyimpan satu item tontonan ke daftar favorit.
  * Menghindari duplikasi dengan mencocokkan ID dan jenis ('movie' vs 'tv').
+ * Memastikan judul yang disimpan selalu menggunakan huruf Latin (ABC).
  */
 export async function tambahFavorit(item: ItemTontonan): Promise<void> {
   try {
+    const itemLatin: ItemTontonan = {
+      ...item,
+      judul: pilihJudulLatin(item.judul, null, item.judul),
+    };
     const list = await ambilSemuaFavorit();
-    const sudahAda = list.some((i) => i.id === item.id && i.jenis === item.jenis);
+    const sudahAda = list.some((i) => i.id === itemLatin.id && i.jenis === itemLatin.jenis);
     if (!sudahAda) {
-      const listBaru = [item, ...list];
+      const listBaru = [itemLatin, ...list];
       await AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(listBaru));
     }
   } catch (error) {

@@ -145,6 +145,14 @@ export default function LayarDetailTontonan() {
             {/* Judul & Tahun */}
             <Text style={styles.judulUtama}>{detail.judul}</Text>
 
+            {/* Baris judul asli bila berbeda dari judul Latin yang ditampilkan */}
+            {detail.judulAsli &&
+              detail.judulAsli.trim().toLowerCase() !== detail.judul.trim().toLowerCase() && (
+                <Text style={styles.teksJudulAsli}>
+                  Judul Asli: {detail.judulAsli}
+                </Text>
+            )}
+
             <View style={styles.barisMetadata}>
               <View style={styles.badgeRating}>
                 <Ionicons name="star" size={16} color={WARNA.bintang} />
@@ -378,6 +386,12 @@ const styles = StyleSheet.create({
     color: WARNA.teksUtama,
     marginBottom: SPASI.s,
     lineHeight: 32,
+  },
+  teksJudulAsli: {
+    fontFamily: FONT.regular,
+    fontSize: UKURAN_FONT.isi,
+    color: WARNA.teksSekunder,
+    marginBottom: SPASI.s,
   },
   barisMetadata: {
     flexDirection: 'row',

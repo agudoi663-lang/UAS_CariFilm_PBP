@@ -13,6 +13,7 @@ import {
   RawTvDetail,
   RawTvItem,
 } from '@/types/tmdb';
+import { pilihJudulLatin } from './latinHelper';
 
 const TEKS_KOSONG = 'Data belum tersedia';
 const URL_POSTER_BASE = 'https://image.tmdb.org/t/p/w500';
@@ -45,12 +46,14 @@ function ambilTahunDariTanggal(tanggal?: string): string {
 
 /**
  * Mengubah item mentah Movie TMDB menjadi ItemTontonan seragam.
+ * Memanfaatkan pilihJudulLatin untuk memprioritaskan aksara Latin.
  */
-export function adaptasiItemMovie(raw: RawMovieItem): ItemTontonan {
+export function adaptasiItemMovie(raw: RawMovieItem, judulEn?: string | null): ItemTontonan {
+  const judul = pilihJudulLatin(raw.title, judulEn, raw.original_title);
   return {
     id: raw.id,
     jenis: 'movie',
-    judul: raw.title?.trim() || TEKS_KOSONG,
+    judul,
     posterPath: getUrlPoster(raw.poster_path),
     tahun: ambilTahunDariTanggal(raw.release_date),
     rating: typeof raw.vote_average === 'number' ? Number(raw.vote_average.toFixed(1)) : 0,
@@ -60,12 +63,14 @@ export function adaptasiItemMovie(raw: RawMovieItem): ItemTontonan {
 
 /**
  * Mengubah item mentah TV TMDB menjadi ItemTontonan seragam.
+ * Memanfaatkan pilihJudulLatin untuk memprioritaskan aksara Latin.
  */
-export function adaptasiItemTv(raw: RawTvItem): ItemTontonan {
+export function adaptasiItemTv(raw: RawTvItem, judulEn?: string | null): ItemTontonan {
+  const judul = pilihJudulLatin(raw.name, judulEn, raw.original_name);
   return {
     id: raw.id,
     jenis: 'tv',
-    judul: raw.name?.trim() || TEKS_KOSONG,
+    judul,
     posterPath: getUrlPoster(raw.poster_path),
     tahun: ambilTahunDariTanggal(raw.first_air_date),
     rating: typeof raw.vote_average === 'number' ? Number(raw.vote_average.toFixed(1)) : 0,
@@ -77,12 +82,13 @@ export function adaptasiItemTv(raw: RawTvItem): ItemTontonan {
  * Mengubah item hasil Multi-Search TMDB menjadi ItemTontonan seragam.
  * Hanya memproses item dengan media_type 'movie' atau 'tv'. Mengembalikan null jika person atau tidak valid.
  */
-export function adaptasiItemMulti(raw: RawMultiItem): ItemTontonan | null {
+export function adaptasiItemMulti(raw: RawMultiItem, judulEn?: string | null): ItemTontonan | null {
   if (raw.media_type === 'movie') {
+    const judul = pilihJudulLatin(raw.title, judulEn, raw.original_title);
     return {
       id: raw.id,
       jenis: 'movie',
-      judul: raw.title?.trim() || TEKS_KOSONG,
+      judul,
       posterPath: getUrlPoster(raw.poster_path),
       tahun: ambilTahunDariTanggal(raw.release_date),
       rating: typeof raw.vote_average === 'number' ? Number(raw.vote_average.toFixed(1)) : 0,
@@ -91,10 +97,11 @@ export function adaptasiItemMulti(raw: RawMultiItem): ItemTontonan | null {
   }
 
   if (raw.media_type === 'tv') {
+    const judul = pilihJudulLatin(raw.name, judulEn, raw.original_name);
     return {
       id: raw.id,
       jenis: 'tv',
-      judul: raw.name?.trim() || TEKS_KOSONG,
+      judul,
       posterPath: getUrlPoster(raw.poster_path),
       tahun: ambilTahunDariTanggal(raw.first_air_date),
       rating: typeof raw.vote_average === 'number' ? Number(raw.vote_average.toFixed(1)) : 0,
@@ -144,7 +151,8 @@ function tentukanSinopsis(
  */
 export function adaptasiDetailMovie(
   raw: RawMovieDetail,
-  fallbackOverviewEn?: string | null
+  fallbackOverviewEn?: string | null,
+  judulEn?: string | null
 ): DetailTontonan {
   // Ambil sutradara dari crew dengan job === 'Director'
   const sutradaraList = raw.credits?.crew?.filter((kru) => kru.job === 'Director') || [];
@@ -173,10 +181,14 @@ export function adaptasiDetailMovie(
   // Tentukan sinopsis utama dan catatan bahasa
   const { sinopsis, catatanSinopsis } = tentukanSinopsis(raw.overview, fallbackOverviewEn);
 
+  // Tentukan judul Latin berdasarkan prioritas
+  const judul = pilihJudulLatin(raw.title, judulEn, raw.original_title);
+
   return {
     id: raw.id,
     jenis: 'movie',
-    judul: raw.title?.trim() || TEKS_KOSONG,
+    judul,
+    judulAsli: raw.original_title?.trim() || null,
     posterPath: getUrlPoster(raw.poster_path),
     tahun: ambilTahunDariTanggal(raw.release_date),
     rating: typeof raw.vote_average === 'number' ? Number(raw.vote_average.toFixed(1)) : 0,
@@ -195,11 +207,12 @@ export function adaptasiDetailMovie(
 
 /**
  * Mengubah rincian lengkap serial televisi (TV) menjadi DetailTontonan seragam.
- * Menerima parameter opsional fallbackOverviewEn yang diambil jika sinopsis id-ID kosong.
+ * Menerima parameter opsional fallbackOverviewEn dan judulEn.
  */
 export function adaptasiDetailTv(
   raw: RawTvDetail,
-  fallbackOverviewEn?: string | null
+  fallbackOverviewEn?: string | null,
+  judulEn?: string | null
 ): DetailTontonan {
   // Ambil kreator serial dari created_by
   const kreatorList = raw.created_by || [];
@@ -233,10 +246,14 @@ export function adaptasiDetailTv(
   // Tentukan sinopsis utama dan catatan bahasa
   const { sinopsis, catatanSinopsis } = tentukanSinopsis(raw.overview, fallbackOverviewEn);
 
+  // Tentukan judul Latin berdasarkan prioritas
+  const judul = pilihJudulLatin(raw.name, judulEn, raw.original_name);
+
   return {
     id: raw.id,
     jenis: 'tv',
-    judul: raw.name?.trim() || TEKS_KOSONG,
+    judul,
+    judulAsli: raw.original_name?.trim() || null,
     posterPath: getUrlPoster(raw.poster_path),
     tahun: ambilTahunDariTanggal(raw.first_air_date),
     rating: typeof raw.vote_average === 'number' ? Number(raw.vote_average.toFixed(1)) : 0,
