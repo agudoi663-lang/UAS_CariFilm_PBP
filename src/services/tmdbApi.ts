@@ -413,7 +413,7 @@ export async function ambilDetail(
       }
     }
 
-    return adaptasiDetailMovie(data, sinopsisEn, judulEn);
+    return adaptasiDetailMovie(data, sinopsisEn, judulEn, cacheAliasLatinOrang);
   } else {
     // 1. Ambil detail serial TV utama berbahasa Indonesia (id-ID) beserta daftar pemain & kru
     const data = await tmdbFetch<RawTvDetail>(
@@ -447,8 +447,150 @@ export async function ambilDetail(
       }
     }
 
-    return adaptasiDetailTv(data, sinopsisEn, judulEn);
+    return adaptasiDetailTv(data, sinopsisEn, judulEn, cacheAliasLatinOrang);
   }
+}
+
+/**
+ * Cache dalam memori untuk menyimpan alias nama Latin dari person ID TMDB.
+ * Mencegah pemanggilan jaringan berulang ke endpoint /person/{id}.
+ */
+export const cacheAliasLatinOrang = new Map<number, string>();
+
+/**
+ * Mengambil nama alias beraksara Latin untuk satu person ID dari endpoint /person/{id}?language=en-US.
+ * Prioritas: alias Latin pertama dari also_known_as, lalu nama utama jika beraksara Latin.
+ * Menggunakan timeout 10 detik dan AbortController.
+ */
+export async function ambilAliasLatinPerson(
+  id: number,
+  signal?: AbortSignal
+): Promise<string | null> {
+  if (cacheAliasLatinOrang.has(id)) {
+    return cacheAliasLatinOrang.get(id) || null;
+  }
+
+  try {
+    interface RawPersonResponse {
+      name?: string;
+      also_known_as?: string[];
+    }
+
+    const data = await tmdbFetch<RawPersonResponse>(
+      `/person/${id}`,
+      { language: 'en-US' },
+      signal
+    );
+
+    // 1. Prioritaskan alias beraksara Latin pertama dari also_known_as
+    if (data.also_known_as && Array.isArray(data.also_known_as)) {
+      for (const alias of data.also_known_as) {
+        if (apakahAksaraLatin(alias)) {
+          const aliasBersih = alias.trim();
+          cacheAliasLatinOrang.set(id, aliasBersih);
+          return aliasBersih;
+        }
+      }
+    }
+
+    // 2. Jika also_known_as tidak ada alias Latin, periksa nama utama en-US
+    if (data.name && apakahAksaraLatin(data.name)) {
+      const namaBersih = data.name.trim();
+      cacheAliasLatinOrang.set(id, namaBersih);
+      return namaBersih;
+    }
+
+    return null;
+  } catch {
+    // Bila terjadi error jaringan atau timeout, kembalikan null tanpa melemparkan error
+    return null;
+  }
+}
+
+/**
+ * Memperbarui nama-nama orang (pembuat dan pemain) di objek DetailTontonan yang masih beraksara non-Latin
+ * dengan mengambil alias Latin secara asinkron di latar belakang.
+ * - Dibatasi maksimal 12 orang pertama yang masih non-Latin.
+ * - Menggunakan AbortController dan timeout 10 detik.
+ * - Mengembalikan objek DetailTontonan yang diperbarui atau null jika tidak ada perubahan.
+ */
+export async function resolusiNamaLatinDetail(
+  detail: DetailTontonan,
+  signal?: AbortSignal
+): Promise<DetailTontonan | null> {
+  const orangPerluResolusi: { id: number; tipe: 'pembuat' | 'pemain' }[] = [];
+  const idTerdaftar = new Set<number>();
+
+  // 1. Cek sutradara atau kreator
+  if (detail.pembuatList) {
+    for (const p of detail.pembuatList) {
+      if (!apakahAksaraLatin(p.nama) && !idTerdaftar.has(p.id)) {
+        idTerdaftar.add(p.id);
+        orangPerluResolusi.push({ id: p.id, tipe: 'pembuat' });
+      }
+    }
+  }
+
+  // 2. Cek pemain utama
+  for (const aktor of detail.pemain) {
+    if (!apakahAksaraLatin(aktor.nama) && !idTerdaftar.has(aktor.id)) {
+      idTerdaftar.add(aktor.id);
+      orangPerluResolusi.push({ id: aktor.id, tipe: 'pemain' });
+    }
+  }
+
+  // Batasi maksimal 12 orang pertama
+  const targetResolusi = orangPerluResolusi.slice(0, 12);
+  if (targetResolusi.length === 0) {
+    return null;
+  }
+
+  // Ambil alias secara paralel untuk orang-orang tersebut
+  const hasilResolusi = await Promise.all(
+    targetResolusi.map(async (target) => {
+      const alias = await ambilAliasLatinPerson(target.id, signal);
+      return { id: target.id, alias };
+    })
+  );
+
+  let adaPerubahan = false;
+  const mapAliasBaru = new Map<number, string>();
+  for (const item of hasilResolusi) {
+    if (item.alias) {
+      mapAliasBaru.set(item.id, item.alias);
+      adaPerubahan = true;
+    }
+  }
+
+  if (!adaPerubahan) {
+    return null;
+  }
+
+  // Buat salinan DetailTontonan dengan nama-nama Latin baru
+  const pembuatListBaru = detail.pembuatList?.map((p) => {
+    if (mapAliasBaru.has(p.id)) {
+      return { ...p, nama: mapAliasBaru.get(p.id)! };
+    }
+    return p;
+  });
+
+  const pemainBaru = detail.pemain.map((aktor) => {
+    if (mapAliasBaru.has(aktor.id)) {
+      return { ...aktor, nama: mapAliasBaru.get(aktor.id)! };
+    }
+    return aktor;
+  });
+
+  const sutradaraAtauKreatorBaru = pembuatListBaru
+    ? pembuatListBaru.map((p) => p.nama).join(', ')
+    : detail.sutradaraAtauKreator;
+
+  return {
+    ...detail,
+    pembuatList: pembuatListBaru,
+    sutradaraAtauKreator: sutradaraAtauKreatorBaru || detail.sutradaraAtauKreator,
+    pemain: pemainBaru,
+  };
 }
 
 /**

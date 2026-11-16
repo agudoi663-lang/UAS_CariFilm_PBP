@@ -50,6 +50,14 @@ export interface Genre {
 }
 
 /**
+ * Model sutradara atau kreator tontonan beserta ID orang untuk keperluan resolusi nama Latin.
+ */
+export interface Pembuat {
+  id: number;
+  nama: string;
+}
+
+/**
  * Model rincian lengkap untuk halaman detail (/detail/:jenis/:id).
  */
 export interface DetailTontonan extends ItemTontonan {
@@ -59,6 +67,7 @@ export interface DetailTontonan extends ItemTontonan {
   durasi: string;
   sutradaraAtauKreator: string;
   tipePembuat: 'Sutradara' | 'Kreator';
+  pembuatList?: Pembuat[];
   pemain: Pemeran[];
   genre: Genre[];
   bahasaAsal: string;

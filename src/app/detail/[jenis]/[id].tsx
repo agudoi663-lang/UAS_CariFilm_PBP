@@ -20,7 +20,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { StatusTampilan } from '@/components/StatusTampilan';
 import { FONT, LAYOUT, RADIUS, SPASI, UKURAN_FONT, WARNA } from '@/constants/tema';
 import { useFavorit } from '@/hooks/useFavorit';
-import { ambilDetail } from '@/services/tmdbApi';
+import { ambilDetail, resolusiNamaLatinDetail } from '@/services/tmdbApi';
 import { DetailTontonan, JenisTontonan } from '@/types/tmdb';
 
 export default function LayarDetailTontonan() {
@@ -41,12 +41,28 @@ export default function LayarDetailTontonan() {
     if (!jenis || !id) return;
     setLoading(true);
     setPesanError(null);
+
+    const controller = new AbortController();
+
     try {
-      const data = await ambilDetail(jenis, id);
+      // 1. Tampilkan tontonan segera dengan hasil terbaik (tidak memblokir tampilan)
+      const data = await ambilDetail(jenis, id, controller.signal);
       setDetail(data);
+      setLoading(false);
+
+      // 2. Perbarui nama orang yang masih beraksara non-Latin di latar belakang secara asinkron
+      resolusiNamaLatinDetail(data, controller.signal)
+        .then((detailDiperbarui) => {
+          if (detailDiperbarui) {
+            setDetail(detailDiperbarui);
+          }
+        })
+        .catch(() => {
+          // Diamkan bila dibatalkan atau gagal di latar belakang
+        });
     } catch (err) {
+      if (err instanceof Error && err.name === 'AbortError') return;
       setPesanError(err instanceof Error ? err.message : 'Gagal memuat rincian tontonan.');
-    } finally {
       setLoading(false);
     }
   }, [jenis, id]);

@@ -7,13 +7,14 @@ import {
   DetailTontonan,
   ItemTontonan,
   Pemeran,
+  Pembuat,
   RawMovieDetail,
   RawMovieItem,
   RawMultiItem,
   RawTvDetail,
   RawTvItem,
 } from '@/types/tmdb';
-import { pilihJudulLatin } from './latinHelper';
+import { formatNamaPeran, pilihJudulLatin, pilihNamaLatin } from './latinHelper';
 
 const TEKS_KOSONG = 'Data belum tersedia';
 const URL_POSTER_BASE = 'https://image.tmdb.org/t/p/w500';
@@ -146,37 +147,243 @@ function tentukanSinopsis(
 }
 
 /**
+ * Pemetaan kode bahasa umum ke nama Bahasa Indonesia.
+ * Menjamin penerjemahan konsisten seperti ZH -> 'Mandarin', EN -> 'Inggris', dll.
+ */
+const PETA_BAHASA_ID: Record<string, string> = {
+  zh: 'Mandarin',
+  en: 'Inggris',
+  id: 'Indonesia',
+  ja: 'Jepang',
+  ko: 'Korea',
+  es: 'Spanyol',
+  fr: 'Prancis',
+  de: 'Jerman',
+  it: 'Italia',
+  ru: 'Rusia',
+  hi: 'Hindi',
+  th: 'Thailand',
+  vi: 'Vietnam',
+  tl: 'Filipina',
+  ar: 'Arab',
+  pt: 'Portugis',
+  nl: 'Belanda',
+  tr: 'Turki',
+  pl: 'Polandia',
+  sv: 'Swedia',
+};
+
+/**
+ * Pemetaan kode negara ISO-3166-1 ke nama Bahasa Indonesia.
+ */
+const PETA_NEGARA_ID: Record<string, string> = {
+  CN: 'Tiongkok',
+  ID: 'Indonesia',
+  EN: 'Inggris',
+  US: 'Amerika Serikat',
+  GB: 'Inggris Raya',
+  JP: 'Jepang',
+  KR: 'Korea Selatan',
+  IN: 'India',
+  TH: 'Thailand',
+  TW: 'Taiwan',
+  HK: 'Hong Kong',
+  FR: 'Prancis',
+  DE: 'Jerman',
+  ES: 'Spanyol',
+  IT: 'Italia',
+  RU: 'Rusia',
+  AU: 'Australia',
+  CA: 'Kanada',
+  BR: 'Brasil',
+  MX: 'Meksiko',
+  SG: 'Singapura',
+  MY: 'Malaysia',
+  PH: 'Filipina',
+};
+
+/**
+ * Mengubah kode bahasa asal menjadi nama lengkap Bahasa Indonesia.
+ * Memprioritaskan tabel pemetaan khusus dan menggunakan Intl.DisplayNames bila didukung.
+ */
+export function formatBahasaAsal(kode?: string | null): string {
+  if (!kode || kode.trim() === '') return TEKS_KOSONG;
+  const kodeLower = kode.trim().toLowerCase();
+
+  // 1. Cek tabel pemetaan khusus terlebih dahulu (mis. ZH -> 'Mandarin')
+  if (PETA_BAHASA_ID[kodeLower]) {
+    return PETA_BAHASA_ID[kodeLower];
+  }
+
+  // 2. Gunakan Intl.DisplayNames bila didukung
+  try {
+    if (typeof Intl !== 'undefined' && Intl.DisplayNames) {
+      const dn = new Intl.DisplayNames(['id'], { type: 'language' });
+      const nama = dn.of(kodeLower);
+      if (nama && nama.trim() !== '' && nama.toLowerCase() !== kodeLower) {
+        return nama.charAt(0).toUpperCase() + nama.slice(1);
+      }
+    }
+  } catch {
+    // Lewati jika Intl tidak didukung
+  }
+
+  return kode.trim().toUpperCase();
+}
+
+/**
+ * Mengubah kode atau objek negara asal menjadi nama negara lengkap dalam Bahasa Indonesia.
+ */
+export function formatNegaraAsal(
+  daftarNegara?: { iso_3166_1?: string; name?: string }[] | string[] | null
+): string {
+  if (!daftarNegara || daftarNegara.length === 0) return TEKS_KOSONG;
+
+  const hasilList: string[] = [];
+
+  for (const item of daftarNegara) {
+    let kode = '';
+    let namaAsal = '';
+
+    if (typeof item === 'string') {
+      kode = item.trim().toUpperCase();
+      namaAsal = item.trim();
+    } else if (item && typeof item === 'object') {
+      kode = item.iso_3166_1?.trim().toUpperCase() || '';
+      namaAsal = item.name?.trim() || '';
+    }
+
+    if (!kode && !namaAsal) continue;
+
+    // 1. Cek tabel pemetaan khusus
+    if (kode && PETA_NEGARA_ID[kode]) {
+      hasilList.push(PETA_NEGARA_ID[kode]);
+      continue;
+    }
+
+    // 2. Coba Intl.DisplayNames
+    let namaDariIntl = '';
+    if (kode) {
+      try {
+        if (typeof Intl !== 'undefined' && Intl.DisplayNames) {
+          const dn = new Intl.DisplayNames(['id'], { type: 'region' });
+          const res = dn.of(kode);
+          if (res && res.trim() !== '' && res.toUpperCase() !== kode) {
+            namaDariIntl = res.trim();
+          }
+        }
+      } catch {
+        // Lewati jika tidak didukung
+      }
+    }
+
+    if (namaDariIntl) {
+      hasilList.push(namaDariIntl);
+    } else if (namaAsal) {
+      hasilList.push(namaAsal);
+    } else if (kode) {
+      hasilList.push(kode);
+    }
+  }
+
+  return hasilList.length > 0 ? hasilList.join(', ') : TEKS_KOSONG;
+}
+
+/**
+ * Menerjemahkan status rilis TMDB ke dalam istilah Bahasa Indonesia yang lazim.
+ * - Returning Series -> "Masih Tayang"
+ * - Ended -> "Sudah Tamat"
+ * - Canceled -> "Dibatalkan"
+ * - Released -> "Sudah Rilis"
+ * - Planned / In Production / Post Production -> "Dalam Produksi"
+ * - Rumored -> "Rumor"
+ * - Status lain ditampilkan apa adanya.
+ */
+export function formatStatusRilis(status?: string | null): string {
+  if (!status || status.trim() === '') return TEKS_KOSONG;
+  const statusTrim = status.trim();
+  const statusLower = statusTrim.toLowerCase();
+
+  switch (statusLower) {
+    case 'returning series':
+      return 'Masih Tayang';
+    case 'ended':
+      return 'Sudah Tamat';
+    case 'canceled':
+    case 'cancelled':
+      return 'Dibatalkan';
+    case 'released':
+      return 'Sudah Rilis';
+    case 'planned':
+    case 'in production':
+    case 'post production':
+      return 'Dalam Produksi';
+    case 'rumored':
+      return 'Rumor';
+    default:
+      return statusTrim;
+  }
+}
+
+/**
  * Mengubah rincian lengkap film (Movie) menjadi DetailTontonan seragam.
- * Menerima parameter opsional fallbackOverviewEn yang diambil jika sinopsis id-ID kosong.
+ * Menerima parameter opsional fallbackOverviewEn, judulEn, dan cacheMap alias Latin person.
  */
 export function adaptasiDetailMovie(
   raw: RawMovieDetail,
   fallbackOverviewEn?: string | null,
-  judulEn?: string | null
+  judulEn?: string | null,
+  cacheMap?: Map<number, string>
 ): DetailTontonan {
-  // Ambil sutradara dari crew dengan job === 'Director'
-  const sutradaraList = raw.credits?.crew?.filter((kru) => kru.job === 'Director') || [];
-  const sutradaraNama = sutradaraList.map((k) => k.name).join(', ') || TEKS_KOSONG;
+  // Ambil sutradara dari crew dengan job === 'Director', hapus duplikasi berdasarkan ID
+  const sutradaraRaw = raw.credits?.crew?.filter((kru) => kru.job === 'Director') || [];
+  const pembuatList: Pembuat[] = [];
+  const idSutradaraSet = new Set<number>();
+
+  for (const kru of sutradaraRaw) {
+    if (!idSutradaraSet.has(kru.id)) {
+      idSutradaraSet.add(kru.id);
+      const namaLatin = pilihNamaLatin(kru.name, kru.id, raw.original_language, cacheMap);
+      pembuatList.push({ id: kru.id, nama: namaLatin });
+    }
+  }
+
+  const sutradaraNama = pembuatList.map((p) => p.nama).join(', ') || TEKS_KOSONG;
 
   // Format durasi film dalam satuan Menit
   const durasiTeks = raw.runtime && raw.runtime > 0 ? `${raw.runtime} Menit` : TEKS_KOSONG;
 
-  // Ambil daftar pemain utama (maksimal 10 pemain pertama)
-  const pemain: Pemeran[] = (raw.credits?.cast || [])
-    .slice(0, 10)
-    .map((aktor) => ({
-      id: aktor.id,
-      nama: aktor.name || TEKS_KOSONG,
-      karakter: aktor.character?.trim() || TEKS_KOSONG,
-      fotoPath: getUrlFotoPemeran(aktor.profile_path),
-    }));
+  // Ambil daftar pemain utama: hapus duplikat jika nama dan peran yang sama muncul lebih dari satu kali
+  const pemainUnik: Pemeran[] = [];
+  const kunciPemainSet = new Set<string>();
+
+  for (const aktor of (raw.credits?.cast || [])) {
+    const namaLatin = pilihNamaLatin(aktor.name, aktor.id, raw.original_language, cacheMap);
+    const peranLatin = formatNamaPeran(aktor.character);
+    const kunci = `${namaLatin.toLowerCase()}_${peranLatin.toLowerCase()}`;
+
+    if (!kunciPemainSet.has(kunci)) {
+      kunciPemainSet.add(kunci);
+      pemainUnik.push({
+        id: aktor.id,
+        nama: namaLatin,
+        karakter: peranLatin,
+        fotoPath: getUrlFotoPemeran(aktor.profile_path),
+      });
+    }
+  }
+
+  // Maksimal 12 pemain pertama yang ditampilkan
+  const pemain = pemainUnik.slice(0, 12);
 
   const genre = (raw.genres || []).map((g) => ({
     id: g.id,
     nama: g.name || TEKS_KOSONG,
   }));
 
-  const negaraAsal = raw.production_countries?.map((c) => c.name).join(', ') || TEKS_KOSONG;
+  const negaraAsal = formatNegaraAsal(raw.production_countries);
+  const bahasaAsal = formatBahasaAsal(raw.original_language);
+  const status = formatStatusRilis(raw.status);
 
   // Tentukan sinopsis utama dan catatan bahasa
   const { sinopsis, catatanSinopsis } = tentukanSinopsis(raw.overview, fallbackOverviewEn);
@@ -197,26 +404,39 @@ export function adaptasiDetailMovie(
     durasi: durasiTeks,
     sutradaraAtauKreator: sutradaraNama,
     tipePembuat: 'Sutradara',
+    pembuatList,
     pemain,
     genre,
-    bahasaAsal: raw.original_language?.toUpperCase() || TEKS_KOSONG,
+    bahasaAsal,
     negaraAsal,
-    status: raw.status || TEKS_KOSONG,
+    status,
   };
 }
 
 /**
  * Mengubah rincian lengkap serial televisi (TV) menjadi DetailTontonan seragam.
- * Menerima parameter opsional fallbackOverviewEn dan judulEn.
+ * Menerima parameter opsional fallbackOverviewEn, judulEn, dan cacheMap alias Latin person.
  */
 export function adaptasiDetailTv(
   raw: RawTvDetail,
   fallbackOverviewEn?: string | null,
-  judulEn?: string | null
+  judulEn?: string | null,
+  cacheMap?: Map<number, string>
 ): DetailTontonan {
-  // Ambil kreator serial dari created_by
-  const kreatorList = raw.created_by || [];
-  const kreatorNama = kreatorList.map((k) => k.name).join(', ') || TEKS_KOSONG;
+  // Ambil kreator serial dari created_by, hapus duplikasi berdasarkan ID
+  const kreatorRaw = raw.created_by || [];
+  const pembuatList: Pembuat[] = [];
+  const idKreatorSet = new Set<number>();
+
+  for (const k of kreatorRaw) {
+    if (!idKreatorSet.has(k.id)) {
+      idKreatorSet.add(k.id);
+      const namaLatin = pilihNamaLatin(k.name, k.id, raw.original_language, cacheMap);
+      pembuatList.push({ id: k.id, nama: namaLatin });
+    }
+  }
+
+  const kreatorNama = pembuatList.map((p) => p.nama).join(', ') || TEKS_KOSONG;
 
   // Format durasi per episode jika tersedia
   let durasiTeks = TEKS_KOSONG;
@@ -224,15 +444,28 @@ export function adaptasiDetailTv(
     durasiTeks = `${raw.episode_run_time[0]} Menit / Episode`;
   }
 
-  // Ambil daftar pemain utama (maksimal 10 pemain pertama)
-  const pemain: Pemeran[] = (raw.credits?.cast || [])
-    .slice(0, 10)
-    .map((aktor) => ({
-      id: aktor.id,
-      nama: aktor.name || TEKS_KOSONG,
-      karakter: aktor.character?.trim() || TEKS_KOSONG,
-      fotoPath: getUrlFotoPemeran(aktor.profile_path),
-    }));
+  // Ambil daftar pemain utama: hapus duplikat jika nama dan peran yang sama muncul lebih dari satu kali
+  const pemainUnik: Pemeran[] = [];
+  const kunciPemainSet = new Set<string>();
+
+  for (const aktor of (raw.credits?.cast || [])) {
+    const namaLatin = pilihNamaLatin(aktor.name, aktor.id, raw.original_language, cacheMap);
+    const peranLatin = formatNamaPeran(aktor.character);
+    const kunci = `${namaLatin.toLowerCase()}_${peranLatin.toLowerCase()}`;
+
+    if (!kunciPemainSet.has(kunci)) {
+      kunciPemainSet.add(kunci);
+      pemainUnik.push({
+        id: aktor.id,
+        nama: namaLatin,
+        karakter: peranLatin,
+        fotoPath: getUrlFotoPemeran(aktor.profile_path),
+      });
+    }
+  }
+
+  // Maksimal 12 pemain pertama yang ditampilkan
+  const pemain = pemainUnik.slice(0, 12);
 
   const genre = (raw.genres || []).map((g) => ({
     id: g.id,
@@ -240,8 +473,13 @@ export function adaptasiDetailTv(
   }));
 
   // Negara asal dari origin_country atau production_countries
-  const negaraList = raw.origin_country || raw.production_countries?.map((c) => c.name) || [];
-  const negaraAsal = negaraList.join(', ') || TEKS_KOSONG;
+  const negaraDaftar =
+    raw.origin_country && raw.origin_country.length > 0
+      ? raw.origin_country
+      : raw.production_countries;
+  const negaraAsal = formatNegaraAsal(negaraDaftar);
+  const bahasaAsal = formatBahasaAsal(raw.original_language);
+  const status = formatStatusRilis(raw.status);
 
   // Tentukan sinopsis utama dan catatan bahasa
   const { sinopsis, catatanSinopsis } = tentukanSinopsis(raw.overview, fallbackOverviewEn);
@@ -262,11 +500,12 @@ export function adaptasiDetailTv(
     durasi: durasiTeks,
     sutradaraAtauKreator: kreatorNama,
     tipePembuat: 'Kreator',
+    pembuatList,
     pemain,
     genre,
-    bahasaAsal: raw.original_language?.toUpperCase() || TEKS_KOSONG,
+    bahasaAsal,
     negaraAsal,
-    status: raw.status || TEKS_KOSONG,
+    status,
     jumlahMusim: raw.number_of_seasons,
     jumlahEpisode: raw.number_of_episodes,
   };
