@@ -66,7 +66,7 @@ export interface DetailTontonan extends ItemTontonan {
   catatanSinopsis?: string | null;
   durasi: string;
   sutradaraAtauKreator: string;
-  tipePembuat: 'Sutradara' | 'Kreator';
+  tipePembuat: string; // 'Kreator' | 'Sutradara' | 'Penulis Asli' | 'Penulis' | 'Produser Eksekutif' | 'Studio' | 'Jaringan'
   pembuatList?: Pembuat[];
   pemain: Pemeran[];
   genre: Genre[];
@@ -86,6 +86,7 @@ export interface RawMovieItem {
   title: string;
   original_title?: string;
   poster_path: string | null;
+  backdrop_path?: string | null;
   release_date?: string;
   vote_average: number;
   popularity?: number;
@@ -96,6 +97,7 @@ export interface RawTvItem {
   name: string;
   original_name?: string;
   poster_path: string | null;
+  backdrop_path?: string | null;
   first_air_date?: string;
   vote_average: number;
   popularity?: number;
@@ -109,6 +111,7 @@ export interface RawMultiItem {
   name?: string;
   original_name?: string;
   poster_path?: string | null;
+  backdrop_path?: string | null;
   release_date?: string;
   first_air_date?: string;
   vote_average?: number;
@@ -141,23 +144,73 @@ export interface RawGenreItem {
   name: string;
 }
 
+export interface RawAggregateJob {
+  credit_id?: string;
+  job?: string;
+  episode_count?: number;
+}
+
+export interface RawAggregateCrew {
+  id: number;
+  name: string;
+  original_name?: string;
+  department?: string;
+  jobs?: RawAggregateJob[];
+}
+
+export interface RawImageItem {
+  file_path: string;
+  iso_639_1: string | null;
+  vote_average?: number;
+  width?: number;
+  height?: number;
+}
+
+export interface RawImagesResponse {
+  backdrops?: RawImageItem[];
+  posters?: RawImageItem[];
+  logos?: RawImageItem[];
+}
+
+export interface RawSeasonItem {
+  id: number;
+  name: string;
+  season_number: number;
+  poster_path: string | null;
+  episode_count?: number;
+}
+
+export interface RawCompanyItem {
+  id: number;
+  name: string;
+}
+
 export interface RawMovieDetail {
   id: number;
   title: string;
   original_title?: string;
   overview: string;
   poster_path: string | null;
+  backdrop_path?: string | null;
   release_date: string;
   vote_average: number;
   runtime: number | null;
   genres: RawGenreItem[];
   original_language: string;
   production_countries: { iso_3166_1: string; name: string }[];
+  production_companies?: RawCompanyItem[];
   status: string;
   credits?: {
     cast: RawCast[];
     crew: RawCrew[];
   };
+  images?: RawImagesResponse;
+}
+
+export interface RawTvEpisodeInfo {
+  id: number;
+  name: string;
+  runtime?: number | null;
 }
 
 export interface RawTvDetail {
@@ -166,21 +219,32 @@ export interface RawTvDetail {
   original_name?: string;
   overview: string;
   poster_path: string | null;
+  backdrop_path?: string | null;
   first_air_date: string;
   vote_average: number;
   episode_run_time?: number[];
   number_of_seasons?: number;
   number_of_episodes?: number;
   created_by?: RawCreatedBy[];
+  seasons?: RawSeasonItem[];
   genres: RawGenreItem[];
   original_language: string;
   origin_country?: string[];
   production_countries?: { iso_3166_1: string; name: string }[];
+  production_companies?: RawCompanyItem[];
+  networks?: RawCompanyItem[];
+  last_episode_to_air?: RawTvEpisodeInfo | null;
+  next_episode_to_air?: RawTvEpisodeInfo | null;
   status: string;
   credits?: {
     cast: RawCast[];
     crew: RawCrew[];
   };
+  aggregate_credits?: {
+    cast: RawCast[];
+    crew: RawAggregateCrew[];
+  };
+  images?: RawImagesResponse;
 }
 
 export interface RawPaginatedResponse<T> {

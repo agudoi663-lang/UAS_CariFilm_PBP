@@ -140,21 +140,31 @@ async function ambilMovieDenganJudulEn(
     ).catch(() => null),
   ]);
 
-  const mapJudulEn = new Map<number, string>();
+  const mapDataEn = new Map<
+    number,
+    { title?: string; poster_path?: string | null; backdrop_path?: string | null }
+  >();
   if (dataEn?.results) {
     dataEn.results.forEach((item) => {
-      if (item.id && item.title) {
-        mapJudulEn.set(item.id, item.title);
+      if (item.id) {
+        mapDataEn.set(item.id, {
+          title: item.title,
+          poster_path: item.poster_path,
+          backdrop_path: item.backdrop_path,
+        });
       }
     });
   }
 
-  return dataId.results.map((item) => adaptasiItemMovie(item, mapJudulEn.get(item.id)));
+  return dataId.results.map((item) => {
+    const en = mapDataEn.get(item.id);
+    return adaptasiItemMovie(item, en?.title, en?.poster_path, en?.backdrop_path);
+  });
 }
 
 /**
  * Memanggil endpoint daftar serial TV TMDB dalam bahasa Indonesia (id-ID) dan bahasa Inggris (en-US) secara paralel.
- * Menggabungkan judul en-US berdasarkan ID untuk memastikan judul selalu beraksara Latin (ABC).
+ * Menggabungkan judul en-US serta poster/backdrop cadangan berdasarkan ID.
  */
 async function ambilTvDenganJudulEn(
   endpoint: string,
@@ -170,22 +180,32 @@ async function ambilTvDenganJudulEn(
     ).catch(() => null),
   ]);
 
-  const mapJudulEn = new Map<number, string>();
+  const mapDataEn = new Map<
+    number,
+    { name?: string; poster_path?: string | null; backdrop_path?: string | null }
+  >();
   if (dataEn?.results) {
     dataEn.results.forEach((item) => {
-      if (item.id && item.name) {
-        mapJudulEn.set(item.id, item.name);
+      if (item.id) {
+        mapDataEn.set(item.id, {
+          name: item.name,
+          poster_path: item.poster_path,
+          backdrop_path: item.backdrop_path,
+        });
       }
     });
   }
 
-  return dataId.results.map((item) => adaptasiItemTv(item, mapJudulEn.get(item.id)));
+  return dataId.results.map((item) => {
+    const en = mapDataEn.get(item.id);
+    return adaptasiItemTv(item, en?.name, en?.poster_path, en?.backdrop_path);
+  });
 }
 
 /**
  * US-01: Pencarian Multi (/search/multi).
  * Menyaring hanya hasil dengan media_type 'movie' dan 'tv' (menghilangkan person).
- * Mengambil versi id-ID dan en-US secara paralel agar judul berbahasa Latin selalu tersedia.
+ * Mengambil versi id-ID dan en-US secara paralel agar judul Latin dan poster cadangan selalu tersedia.
  */
 export async function cariMulti(
   query: string,
@@ -205,23 +225,33 @@ export async function cariMulti(
     ).catch(() => null),
   ]);
 
-  // Petakan judul bahasa Inggris dengan kunci gabungan jenis dan ID
-  const mapJudulEn = new Map<string, string>();
+  // Petakan data bahasa Inggris (judul, poster, backdrop) dengan kunci gabungan jenis dan ID
+  const mapDataEn = new Map<
+    string,
+    { title?: string; poster_path?: string | null; backdrop_path?: string | null }
+  >();
   if (dataEn?.results) {
     dataEn.results.forEach((item) => {
       if (item.id && item.media_type) {
         const judul = item.media_type === 'movie' ? item.title : item.name;
-        if (judul) {
-          mapJudulEn.set(`${item.media_type}_${item.id}`, judul);
-        }
+        mapDataEn.set(`${item.media_type}_${item.id}`, {
+          title: judul,
+          poster_path: item.poster_path,
+          backdrop_path: item.backdrop_path,
+        });
       }
     });
   }
 
   const daftarHasil: ItemTontonan[] = [];
   dataId.results.forEach((item) => {
-    const judulEn = item.media_type ? mapJudulEn.get(`${item.media_type}_${item.id}`) : undefined;
-    const diadaptasi = adaptasiItemMulti(item, judulEn);
+    const en = item.media_type ? mapDataEn.get(`${item.media_type}_${item.id}`) : undefined;
+    const diadaptasi = adaptasiItemMulti(
+      item,
+      en?.title,
+      en?.poster_path,
+      en?.backdrop_path
+    );
     if (diadaptasi) {
       daftarHasil.push(diadaptasi);
     }
@@ -381,21 +411,28 @@ export async function ambilDetail(
   signal?: AbortSignal
 ): Promise<DetailTontonan> {
   if (jenis === 'movie') {
-    // 1. Ambil detail film utama berbahasa Indonesia (id-ID) beserta daftar pemain & kru
+    // 1. Ambil detail film utama berbahasa Indonesia (id-ID) beserta credits dan images
+    // Menggabungkan append_to_response=credits,images dan include_image_language=id,en,null
+    // TANPA membuat permintaan baru.
     const data = await tmdbFetch<RawMovieDetail>(
       `/movie/${id}`,
-      { append_to_response: 'credits' },
+      {
+        append_to_response: 'credits,images',
+        include_image_language: 'id,en,null',
+      },
       signal
     );
 
     const butuhSinopsisEn = !data.overview || data.overview.trim() === '';
     const butuhJudulEn = !apakahAksaraLatin(data.title);
+    const butuhPosterEn = !data.poster_path;
 
     let sinopsisEn: string | null = null;
     let judulEn: string | null = null;
+    let posterEn: string | null = null;
 
-    // 2. Jika butuh sinopsis atau judul bahasa Inggris, panggil endpoint en-US dalam SATU permintaan efisien
-    if (butuhSinopsisEn || butuhJudulEn) {
+    // 2. Jika butuh sinopsis, judul, atau poster bahasa Inggris, panggil endpoint en-US dalam SATU permintaan efisien
+    if (butuhSinopsisEn || butuhJudulEn || butuhPosterEn) {
       try {
         const dataEn = await tmdbFetch<RawMovieDetail>(
           `/movie/${id}`,
@@ -408,28 +445,38 @@ export async function ambilDetail(
         if (dataEn.title && apakahAksaraLatin(dataEn.title)) {
           judulEn = dataEn.title.trim();
         }
+        if (dataEn.poster_path) {
+          posterEn = dataEn.poster_path.trim();
+        }
       } catch {
         // Jika panggilan fallback gagal, biarkan tetap null agar adapter memakai placeholder atau romanisasi
       }
     }
 
-    return adaptasiDetailMovie(data, sinopsisEn, judulEn, cacheAliasLatinOrang);
+    return adaptasiDetailMovie(data, sinopsisEn, judulEn, cacheAliasLatinOrang, posterEn);
   } else {
-    // 1. Ambil detail serial TV utama berbahasa Indonesia (id-ID) beserta daftar pemain & kru
+    // 1. Ambil detail serial TV utama berbahasa Indonesia (id-ID) beserta credits, aggregate_credits, dan images
+    // Menggabungkan append_to_response=credits,aggregate_credits,images dan include_image_language=id,en,null
+    // TANPA membuat permintaan baru.
     const data = await tmdbFetch<RawTvDetail>(
       `/tv/${id}`,
-      { append_to_response: 'credits' },
+      {
+        append_to_response: 'credits,aggregate_credits,images',
+        include_image_language: 'id,en,null',
+      },
       signal
     );
 
     const butuhSinopsisEn = !data.overview || data.overview.trim() === '';
     const butuhJudulEn = !apakahAksaraLatin(data.name);
+    const butuhPosterEn = !data.poster_path;
 
     let sinopsisEn: string | null = null;
     let judulEn: string | null = null;
+    let posterEn: string | null = null;
 
-    // 2. Jika butuh sinopsis atau judul bahasa Inggris, panggil endpoint en-US dalam SATU permintaan efisien
-    if (butuhSinopsisEn || butuhJudulEn) {
+    // 2. Jika butuh sinopsis, judul, atau poster bahasa Inggris, panggil endpoint en-US dalam SATU permintaan efisien
+    if (butuhSinopsisEn || butuhJudulEn || butuhPosterEn) {
       try {
         const dataEn = await tmdbFetch<RawTvDetail>(
           `/tv/${id}`,
@@ -442,12 +489,15 @@ export async function ambilDetail(
         if (dataEn.name && apakahAksaraLatin(dataEn.name)) {
           judulEn = dataEn.name.trim();
         }
+        if (dataEn.poster_path) {
+          posterEn = dataEn.poster_path.trim();
+        }
       } catch {
         // Jika panggilan fallback gagal, biarkan tetap null agar adapter memakai placeholder atau romanisasi
       }
     }
 
-    return adaptasiDetailTv(data, sinopsisEn, judulEn, cacheAliasLatinOrang);
+    return adaptasiDetailTv(data, sinopsisEn, judulEn, cacheAliasLatinOrang, posterEn);
   }
 }
 
@@ -659,14 +709,21 @@ export async function ambilTontonanGenre(
   const responses = await Promise.all(halamanPromises);
   const totalPages = responses[0]?.[0]?.total_pages || 1;
 
-  // Petakan judul bahasa Inggris berdasarkan id
-  const mapJudulEn = new Map<number, string>();
+  // Petakan data bahasa Inggris (judul, poster, backdrop) berdasarkan id
+  const mapDataEn = new Map<
+    number,
+    { title?: string; poster_path?: string | null; backdrop_path?: string | null }
+  >();
   responses.forEach(([, resEn]) => {
     if (resEn?.results) {
       resEn.results.forEach((item) => {
         const title = (item as RawMovieItem).title || (item as RawTvItem).name;
-        if (item.id && title) {
-          mapJudulEn.set(item.id, title);
+        if (item.id) {
+          mapDataEn.set(item.id, {
+            title,
+            poster_path: item.poster_path,
+            backdrop_path: item.backdrop_path,
+          });
         }
       });
     }
@@ -675,11 +732,25 @@ export async function ambilTontonanGenre(
   const semuaItem: ItemTontonan[] = [];
   responses.forEach(([resId]) => {
     resId.results.forEach((item) => {
-      const judulEn = mapJudulEn.get(item.id);
+      const en = mapDataEn.get(item.id);
       if (jenis === 'movie') {
-        semuaItem.push(adaptasiItemMovie(item as RawMovieItem, judulEn));
+        semuaItem.push(
+          adaptasiItemMovie(
+            item as RawMovieItem,
+            en?.title,
+            en?.poster_path,
+            en?.backdrop_path
+          )
+        );
       } else {
-        semuaItem.push(adaptasiItemTv(item as RawTvItem, judulEn));
+        semuaItem.push(
+          adaptasiItemTv(
+            item as RawTvItem,
+            en?.title,
+            en?.poster_path,
+            en?.backdrop_path
+          )
+        );
       }
     });
   });
@@ -742,24 +813,36 @@ export async function ambilTontonanAcak(
   const indeksAcak = Math.floor(Math.random() * hasilList.length);
   const itemTerpilih = hasilList[indeksAcak];
 
-  // Periksa apakah judul perlu fallback bahasa Inggris
+  // Periksa apakah judul atau poster perlu fallback bahasa Inggris
   let judulEn: string | null = null;
+  let posterEn: string | null = null;
+  let backdropEn: string | null = null;
   const judulMentah =
     jenis === 'movie' ? (itemTerpilih as RawMovieItem).title : (itemTerpilih as RawTvItem).name;
-  if (!apakahAksaraLatin(judulMentah)) {
+  const butuhJudulEn = !apakahAksaraLatin(judulMentah);
+  const butuhPosterEn = !itemTerpilih.poster_path;
+
+  if (butuhJudulEn || butuhPosterEn) {
     try {
-      const itemDetailEn = await tmdbFetch<{ title?: string; name?: string }>(
+      const itemDetailEn = await tmdbFetch<{
+        title?: string;
+        name?: string;
+        poster_path?: string | null;
+        backdrop_path?: string | null;
+      }>(
         `/${jenis}/${itemTerpilih.id}`,
         { language: 'en-US' },
         signal
       );
       judulEn = (jenis === 'movie' ? itemDetailEn.title : itemDetailEn.name) || null;
+      posterEn = itemDetailEn.poster_path || null;
+      backdropEn = itemDetailEn.backdrop_path || null;
     } catch {
-      // Abaikan jika gagal, adapter akan meromanisasi judul asli
+      // Abaikan jika gagal, adapter akan meromanisasi judul asli atau memakai fallback
     }
   }
 
   return jenis === 'movie'
-    ? adaptasiItemMovie(itemTerpilih as RawMovieItem, judulEn)
-    : adaptasiItemTv(itemTerpilih as RawTvItem, judulEn);
+    ? adaptasiItemMovie(itemTerpilih as RawMovieItem, judulEn, posterEn, backdropEn)
+    : adaptasiItemTv(itemTerpilih as RawTvItem, judulEn, posterEn, backdropEn);
 }

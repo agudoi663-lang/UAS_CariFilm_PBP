@@ -46,16 +46,114 @@ function ambilTahunDariTanggal(tanggal?: string): string {
 }
 
 /**
- * Mengubah item mentah Movie TMDB menjadi ItemTontonan seragam.
- * Memanfaatkan pilihJudulLatin untuk memprioritaskan aksara Latin.
+ * Menentukan path poster terbaik untuk item daftar (beranda, kategori, pencarian, genre, favorit).
+ * Mengapa hierarki fallback ini diterapkan:
+ * Sebagian tontonan langka atau judul tertentu tidak memiliki poster_path dalam respons language=id-ID.
+ * Tanpa menambah panggilan jaringan baru, fungsi ini memanfaatkan:
+ * 1. poster_path dari respons id-ID
+ * 2. poster_path dari respons en-US (yang telah diambil secara paralel)
+ * 3. backdrop_path dari id-ID sebagai visual pengganti dengan rasio 2:3 center crop
+ * 4. backdrop_path dari en-US
+ * 5. null jika tidak ada gambar sama sekali di TMDB (UI akan menampilkan placeholder)
  */
-export function adaptasiItemMovie(raw: RawMovieItem, judulEn?: string | null): ItemTontonan {
+export function pilihPosterItem(
+  posterId?: string | null,
+  posterEn?: string | null,
+  backdropId?: string | null,
+  backdropEn?: string | null
+): string | null {
+  if (posterId && posterId.trim() !== '') return posterId.trim();
+  if (posterEn && posterEn.trim() !== '') return posterEn.trim();
+  if (backdropId && backdropId.trim() !== '') return backdropId.trim();
+  if (backdropEn && backdropEn.trim() !== '') return backdropEn.trim();
+  return null;
+}
+
+/**
+ * Menentukan path poster terbaik untuk halaman detail (/detail/:jenis/:id).
+ * Mengapa hierarki prioritas ini diterapkan:
+ * Menggabungkan append_to_response=images (include_image_language=id,en,null) pada permintaan yang sudah ada
+ * TANPA membuat permintaan baru.
+ * 1. poster_path id-ID
+ * 2. poster_path en-US (bila ada panggilan en-US)
+ * 3. images.posters dengan iso_639_1 == 'id'
+ * 4. images.posters dengan iso_639_1 == 'en'
+ * 5. images.posters dengan iso_639_1 == null
+ * 6. images.posters elemen pertama apa pun yang valid
+ * 7. (untuk serial TV) poster_path dari musim pertama yang punya poster (seasons[].poster_path)
+ * 8. backdrop_path (sebagai fallback visual 2:3 center crop)
+ * 9. null (placeholder)
+ */
+export function pilihPosterDetail(
+  raw: RawMovieDetail | RawTvDetail,
+  posterEn?: string | null
+): string | null {
+  // 1. poster_path id-ID
+  if (raw.poster_path && raw.poster_path.trim() !== '') {
+    return raw.poster_path.trim();
+  }
+
+  // 2. poster_path en-US
+  if (posterEn && posterEn.trim() !== '') {
+    return posterEn.trim();
+  }
+
+  // 3-6. images.posters
+  const posters = raw.images?.posters;
+  if (posters && posters.length > 0) {
+    // 3. iso_639_1 == 'id'
+    const posterId = posters.find((p) => p.iso_639_1 === 'id' && p.file_path && p.file_path.trim() !== '');
+    if (posterId?.file_path) return posterId.file_path.trim();
+
+    // 4. iso_639_1 == 'en'
+    const posterEnImg = posters.find((p) => p.iso_639_1 === 'en' && p.file_path && p.file_path.trim() !== '');
+    if (posterEnImg?.file_path) return posterEnImg.file_path.trim();
+
+    // 5. iso_639_1 == null (gambar tanpa teks)
+    const posterNull = posters.find((p) => p.iso_639_1 === null && p.file_path && p.file_path.trim() !== '');
+    if (posterNull?.file_path) return posterNull.file_path.trim();
+
+    // 6. elemen pertama apa pun yang valid
+    const posterValid = posters.find((p) => p.file_path && p.file_path.trim() !== '');
+    if (posterValid?.file_path) return posterValid.file_path.trim();
+  }
+
+  // 7. Khusus serial TV: poster_path dari musim pertama yang punya poster
+  if ('seasons' in raw && Array.isArray(raw.seasons) && raw.seasons.length > 0) {
+    for (const season of raw.seasons) {
+      if (season.poster_path && season.poster_path.trim() !== '') {
+        return season.poster_path.trim();
+      }
+    }
+  }
+
+  // 8. backdrop_path
+  if (raw.backdrop_path && raw.backdrop_path.trim() !== '') {
+    return raw.backdrop_path.trim();
+  }
+
+  // 9. Placeholder
+  return null;
+}
+
+/**
+ * Mengubah item mentah Movie TMDB menjadi ItemTontonan seragam.
+ * Memanfaatkan pilihJudulLatin untuk memprioritaskan aksara Latin
+ * dan pilihPosterItem untuk fallback poster bertingkat.
+ */
+export function adaptasiItemMovie(
+  raw: RawMovieItem,
+  judulEn?: string | null,
+  posterEn?: string | null,
+  backdropEn?: string | null
+): ItemTontonan {
   const judul = pilihJudulLatin(raw.title, judulEn, raw.original_title);
+  const posterTerpilih = pilihPosterItem(raw.poster_path, posterEn, raw.backdrop_path, backdropEn);
   return {
     id: raw.id,
     jenis: 'movie',
     judul,
-    posterPath: getUrlPoster(raw.poster_path),
+    posterPath: getUrlPoster(posterTerpilih),
     tahun: ambilTahunDariTanggal(raw.release_date),
     rating: typeof raw.vote_average === 'number' ? Number(raw.vote_average.toFixed(1)) : 0,
     popularitas: typeof raw.popularity === 'number' ? raw.popularity : 0,
@@ -64,15 +162,22 @@ export function adaptasiItemMovie(raw: RawMovieItem, judulEn?: string | null): I
 
 /**
  * Mengubah item mentah TV TMDB menjadi ItemTontonan seragam.
- * Memanfaatkan pilihJudulLatin untuk memprioritaskan aksara Latin.
+ * Memanfaatkan pilihJudulLatin untuk memprioritaskan aksara Latin
+ * dan pilihPosterItem untuk fallback poster bertingkat.
  */
-export function adaptasiItemTv(raw: RawTvItem, judulEn?: string | null): ItemTontonan {
+export function adaptasiItemTv(
+  raw: RawTvItem,
+  judulEn?: string | null,
+  posterEn?: string | null,
+  backdropEn?: string | null
+): ItemTontonan {
   const judul = pilihJudulLatin(raw.name, judulEn, raw.original_name);
+  const posterTerpilih = pilihPosterItem(raw.poster_path, posterEn, raw.backdrop_path, backdropEn);
   return {
     id: raw.id,
     jenis: 'tv',
     judul,
-    posterPath: getUrlPoster(raw.poster_path),
+    posterPath: getUrlPoster(posterTerpilih),
     tahun: ambilTahunDariTanggal(raw.first_air_date),
     rating: typeof raw.vote_average === 'number' ? Number(raw.vote_average.toFixed(1)) : 0,
     popularitas: typeof raw.popularity === 'number' ? raw.popularity : 0,
@@ -83,14 +188,21 @@ export function adaptasiItemTv(raw: RawTvItem, judulEn?: string | null): ItemTon
  * Mengubah item hasil Multi-Search TMDB menjadi ItemTontonan seragam.
  * Hanya memproses item dengan media_type 'movie' atau 'tv'. Mengembalikan null jika person atau tidak valid.
  */
-export function adaptasiItemMulti(raw: RawMultiItem, judulEn?: string | null): ItemTontonan | null {
+export function adaptasiItemMulti(
+  raw: RawMultiItem,
+  judulEn?: string | null,
+  posterEn?: string | null,
+  backdropEn?: string | null
+): ItemTontonan | null {
+  const posterTerpilih = pilihPosterItem(raw.poster_path, posterEn, raw.backdrop_path, backdropEn);
+
   if (raw.media_type === 'movie') {
     const judul = pilihJudulLatin(raw.title, judulEn, raw.original_title);
     return {
       id: raw.id,
       jenis: 'movie',
       judul,
-      posterPath: getUrlPoster(raw.poster_path),
+      posterPath: getUrlPoster(posterTerpilih),
       tahun: ambilTahunDariTanggal(raw.release_date),
       rating: typeof raw.vote_average === 'number' ? Number(raw.vote_average.toFixed(1)) : 0,
       popularitas: typeof raw.popularity === 'number' ? raw.popularity : 0,
@@ -103,7 +215,7 @@ export function adaptasiItemMulti(raw: RawMultiItem, judulEn?: string | null): I
       id: raw.id,
       jenis: 'tv',
       judul,
-      posterPath: getUrlPoster(raw.poster_path),
+      posterPath: getUrlPoster(posterTerpilih),
       tahun: ambilTahunDariTanggal(raw.first_air_date),
       rating: typeof raw.vote_average === 'number' ? Number(raw.vote_average.toFixed(1)) : 0,
       popularitas: typeof raw.popularity === 'number' ? raw.popularity : 0,
@@ -326,6 +438,277 @@ export function formatStatusRilis(status?: string | null): string {
 }
 
 /**
+ * Mencari pembuat Serial TV dengan urutan prioritas:
+ * a. created_by (label "Kreator")
+ * b. crew (credits dan aggregate_credits digabungkan) dengan job:
+ *    - Creator, Original Series Creator, Series Creator, Original Creator (label "Kreator")
+ *    - Original Concept, Original Story, Novel, Characters, Story, Comic Book, Manga (label "Penulis Asli")
+ * c. crew dengan job:
+ *    - Director, Series Director (label "Sutradara")
+ *    - Executive Producer (label "Produser Eksekutif")
+ * d. production_companies atau networks (label "Studio" atau "Jaringan")
+ * e. barulah "Data belum tersedia" (label "Kreator")
+ *
+ * Mengembalikan maksimal 3 nama unik yang telah diromanisasikan via pilihNamaLatin.
+ */
+export function cariPembuatSerialTv(
+  raw: RawTvDetail,
+  cacheMap?: Map<number, string>
+): { nama: string; tipe: string; pembuatList: Pembuat[] } {
+  // a. created_by
+  if (raw.created_by && raw.created_by.length > 0) {
+    const list: Pembuat[] = [];
+    const idSet = new Set<number>();
+    const namaSet = new Set<string>();
+
+    for (const c of raw.created_by) {
+      if (!c.name) continue;
+      const namaLatin = pilihNamaLatin(c.name, c.id, raw.original_language, cacheMap);
+      const namaKunci = namaLatin.toLowerCase();
+      if (!idSet.has(c.id) && !namaSet.has(namaKunci)) {
+        idSet.add(c.id);
+        namaSet.add(namaKunci);
+        list.push({ id: c.id, nama: namaLatin });
+      }
+    }
+
+    if (list.length > 0) {
+      const top3 = list.slice(0, 3);
+      return {
+        nama: top3.map((p) => p.nama).join(', '),
+        tipe: 'Kreator',
+        pembuatList: top3,
+      };
+    }
+  }
+
+  // Gabungkan seluruh crew dari credits.crew dan aggregate_credits.crew
+  const semuaCrew: { id: number; name: string; job: string }[] = [];
+
+  (raw.credits?.crew || []).forEach((c) => {
+    if (c.name && c.job) {
+      semuaCrew.push({ id: c.id, name: c.name, job: c.job.trim() });
+    }
+  });
+
+  (raw.aggregate_credits?.crew || []).forEach((c) => {
+    (c.jobs || []).forEach((j) => {
+      if (c.name && j.job) {
+        semuaCrew.push({ id: c.id, name: c.name, job: j.job.trim() });
+      }
+    });
+  });
+
+  // b. Kelompok job pembuat & penulis asli
+  const jobsKreator = ['creator', 'original series creator', 'series creator', 'original creator'];
+  const jobsPenulisAsli = [
+    'novel',
+    'original story',
+    'characters',
+    'original concept',
+    'story',
+    'comic book',
+    'manga',
+  ];
+
+  // b1. Cek Kreator
+  const listKreator: Pembuat[] = [];
+  const idKreatorSet = new Set<number>();
+  const namaKreatorSet = new Set<string>();
+
+  for (const c of semuaCrew) {
+    if (jobsKreator.includes(c.job.toLowerCase())) {
+      const namaLatin = pilihNamaLatin(c.name, c.id, raw.original_language, cacheMap);
+      const namaKunci = namaLatin.toLowerCase();
+      if (!idKreatorSet.has(c.id) && !namaKreatorSet.has(namaKunci)) {
+        idKreatorSet.add(c.id);
+        namaKreatorSet.add(namaKunci);
+        listKreator.push({ id: c.id, nama: namaLatin });
+      }
+    }
+  }
+
+  if (listKreator.length > 0) {
+    const top3 = listKreator.slice(0, 3);
+    return {
+      nama: top3.map((p) => p.nama).join(', '),
+      tipe: 'Kreator',
+      pembuatList: top3,
+    };
+  }
+
+  // b2. Cek Penulis Asli
+  const listPenulisAsli: Pembuat[] = [];
+  const idPenulisSet = new Set<number>();
+  const namaPenulisSet = new Set<string>();
+
+  for (const c of semuaCrew) {
+    if (jobsPenulisAsli.includes(c.job.toLowerCase())) {
+      const namaLatin = pilihNamaLatin(c.name, c.id, raw.original_language, cacheMap);
+      const namaKunci = namaLatin.toLowerCase();
+      if (!idPenulisSet.has(c.id) && !namaPenulisSet.has(namaKunci)) {
+        idPenulisSet.add(c.id);
+        namaPenulisSet.add(namaKunci);
+        listPenulisAsli.push({ id: c.id, nama: namaLatin });
+      }
+    }
+  }
+
+  if (listPenulisAsli.length > 0) {
+    const top3 = listPenulisAsli.slice(0, 3);
+    return {
+      nama: top3.map((p) => p.nama).join(', '),
+      tipe: 'Penulis Asli',
+      pembuatList: top3,
+    };
+  }
+
+  // c1. Director / Series Director (label "Sutradara")
+  const listSutradara: Pembuat[] = [];
+  const idSutradaraSet = new Set<number>();
+  const namaSutradaraSet = new Set<string>();
+
+  for (const c of semuaCrew) {
+    if (['director', 'series director'].includes(c.job.toLowerCase())) {
+      const namaLatin = pilihNamaLatin(c.name, c.id, raw.original_language, cacheMap);
+      const namaKunci = namaLatin.toLowerCase();
+      if (!idSutradaraSet.has(c.id) && !namaSutradaraSet.has(namaKunci)) {
+        idSutradaraSet.add(c.id);
+        namaSutradaraSet.add(namaKunci);
+        listSutradara.push({ id: c.id, nama: namaLatin });
+      }
+    }
+  }
+
+  if (listSutradara.length > 0) {
+    const top3 = listSutradara.slice(0, 3);
+    return {
+      nama: top3.map((p) => p.nama).join(', '),
+      tipe: 'Sutradara',
+      pembuatList: top3,
+    };
+  }
+
+  // c2. Executive Producer (label "Produser Eksekutif")
+  const listProduser: Pembuat[] = [];
+  const idProduserSet = new Set<number>();
+  const namaProduserSet = new Set<string>();
+
+  for (const c of semuaCrew) {
+    if (c.job.toLowerCase() === 'executive producer') {
+      const namaLatin = pilihNamaLatin(c.name, c.id, raw.original_language, cacheMap);
+      const namaKunci = namaLatin.toLowerCase();
+      if (!idProduserSet.has(c.id) && !namaProduserSet.has(namaKunci)) {
+        idProduserSet.add(c.id);
+        namaProduserSet.add(namaKunci);
+        listProduser.push({ id: c.id, nama: namaLatin });
+      }
+    }
+  }
+
+  if (listProduser.length > 0) {
+    const top3 = listProduser.slice(0, 3);
+    return {
+      nama: top3.map((p) => p.nama).join(', '),
+      tipe: 'Produser Eksekutif',
+      pembuatList: top3,
+    };
+  }
+
+  // d. production_companies atau networks
+  if (raw.production_companies && raw.production_companies.length > 0) {
+    const top3 = raw.production_companies.slice(0, 3).map((c) => c.name).join(', ');
+    return { nama: top3, tipe: 'Studio', pembuatList: [] };
+  }
+
+  if (raw.networks && raw.networks.length > 0) {
+    const top3 = raw.networks.slice(0, 3).map((n) => n.name).join(', ');
+    return { nama: top3, tipe: 'Jaringan', pembuatList: [] };
+  }
+
+  // e. Fallback: Data belum tersedia
+  return { nama: TEKS_KOSONG, tipe: 'Kreator', pembuatList: [] };
+}
+
+/**
+ * Mencari pembuat Film dengan urutan prioritas:
+ * 1. Director (label "Sutradara")
+ * 2. Writer / Screenplay / Story / Original Story / Novel / Characters (label "Penulis")
+ * 3. production_companies (label "Studio")
+ * 4. barulah "Data belum tersedia" (label "Sutradara")
+ *
+ * Mengembalikan maksimal 3 nama unik yang telah diromanisasikan via pilihNamaLatin.
+ */
+export function cariPembuatFilm(
+  raw: RawMovieDetail,
+  cacheMap?: Map<number, string>
+): { nama: string; tipe: string; pembuatList: Pembuat[] } {
+  const crew = raw.credits?.crew || [];
+
+  // 1. Sutradara (Director)
+  const listSutradara: Pembuat[] = [];
+  const idSutradaraSet = new Set<number>();
+  const namaSutradaraSet = new Set<string>();
+
+  for (const kru of crew) {
+    if (kru.job && kru.job.toLowerCase() === 'director') {
+      const namaLatin = pilihNamaLatin(kru.name, kru.id, raw.original_language, cacheMap);
+      const namaKunci = namaLatin.toLowerCase();
+      if (!idSutradaraSet.has(kru.id) && !namaSutradaraSet.has(namaKunci)) {
+        idSutradaraSet.add(kru.id);
+        namaSutradaraSet.add(namaKunci);
+        listSutradara.push({ id: kru.id, nama: namaLatin });
+      }
+    }
+  }
+
+  if (listSutradara.length > 0) {
+    const top3 = listSutradara.slice(0, 3);
+    return {
+      nama: top3.map((p) => p.nama).join(', '),
+      tipe: 'Sutradara',
+      pembuatList: top3,
+    };
+  }
+
+  // 2. Penulis (Writer / Screenplay / Story / Novel / Characters)
+  const writerJobs = ['writer', 'screenplay', 'story', 'original story', 'novel', 'characters'];
+  const listPenulis: Pembuat[] = [];
+  const idPenulisSet = new Set<number>();
+  const namaPenulisSet = new Set<string>();
+
+  for (const kru of crew) {
+    if (kru.job && writerJobs.includes(kru.job.toLowerCase())) {
+      const namaLatin = pilihNamaLatin(kru.name, kru.id, raw.original_language, cacheMap);
+      const namaKunci = namaLatin.toLowerCase();
+      if (!idPenulisSet.has(kru.id) && !namaPenulisSet.has(namaKunci)) {
+        idPenulisSet.add(kru.id);
+        namaPenulisSet.add(namaKunci);
+        listPenulis.push({ id: kru.id, nama: namaLatin });
+      }
+    }
+  }
+
+  if (listPenulis.length > 0) {
+    const top3 = listPenulis.slice(0, 3);
+    return {
+      nama: top3.map((p) => p.nama).join(', '),
+      tipe: 'Penulis',
+      pembuatList: top3,
+    };
+  }
+
+  // 3. Studio (production_companies)
+  if (raw.production_companies && raw.production_companies.length > 0) {
+    const top3 = raw.production_companies.slice(0, 3).map((c) => c.name).join(', ');
+    return { nama: top3, tipe: 'Studio', pembuatList: [] };
+  }
+
+  // 4. Fallback: Data belum tersedia
+  return { nama: TEKS_KOSONG, tipe: 'Sutradara', pembuatList: [] };
+}
+
+/**
  * Mengubah rincian lengkap film (Movie) menjadi DetailTontonan seragam.
  * Menerima parameter opsional fallbackOverviewEn, judulEn, dan cacheMap alias Latin person.
  */
@@ -333,22 +716,11 @@ export function adaptasiDetailMovie(
   raw: RawMovieDetail,
   fallbackOverviewEn?: string | null,
   judulEn?: string | null,
-  cacheMap?: Map<number, string>
+  cacheMap?: Map<number, string>,
+  posterEn?: string | null
 ): DetailTontonan {
-  // Ambil sutradara dari crew dengan job === 'Director', hapus duplikasi berdasarkan ID
-  const sutradaraRaw = raw.credits?.crew?.filter((kru) => kru.job === 'Director') || [];
-  const pembuatList: Pembuat[] = [];
-  const idSutradaraSet = new Set<number>();
-
-  for (const kru of sutradaraRaw) {
-    if (!idSutradaraSet.has(kru.id)) {
-      idSutradaraSet.add(kru.id);
-      const namaLatin = pilihNamaLatin(kru.name, kru.id, raw.original_language, cacheMap);
-      pembuatList.push({ id: kru.id, nama: namaLatin });
-    }
-  }
-
-  const sutradaraNama = pembuatList.map((p) => p.nama).join(', ') || TEKS_KOSONG;
+  // Ambil sutradara atau pembuat film sesuai hierarki prioritas
+  const { nama: sutradaraNama, tipe: tipePembuat, pembuatList } = cariPembuatFilm(raw, cacheMap);
 
   // Format durasi film dalam satuan Menit
   const durasiTeks = raw.runtime && raw.runtime > 0 ? `${raw.runtime} Menit` : TEKS_KOSONG;
@@ -391,19 +763,22 @@ export function adaptasiDetailMovie(
   // Tentukan judul Latin berdasarkan prioritas
   const judul = pilihJudulLatin(raw.title, judulEn, raw.original_title);
 
+  // Tentukan poster terbaik sesuai hierarki fallback bertingkat
+  const posterPath = getUrlPoster(pilihPosterDetail(raw, posterEn));
+
   return {
     id: raw.id,
     jenis: 'movie',
     judul,
     judulAsli: raw.original_title?.trim() || null,
-    posterPath: getUrlPoster(raw.poster_path),
+    posterPath,
     tahun: ambilTahunDariTanggal(raw.release_date),
     rating: typeof raw.vote_average === 'number' ? Number(raw.vote_average.toFixed(1)) : 0,
     sinopsis,
     catatanSinopsis,
     durasi: durasiTeks,
     sutradaraAtauKreator: sutradaraNama,
-    tipePembuat: 'Sutradara',
+    tipePembuat,
     pembuatList,
     pemain,
     genre,
@@ -415,33 +790,26 @@ export function adaptasiDetailMovie(
 
 /**
  * Mengubah rincian lengkap serial televisi (TV) menjadi DetailTontonan seragam.
- * Menerima parameter opsional fallbackOverviewEn, judulEn, dan cacheMap alias Latin person.
+ * Menerima parameter opsional fallbackOverviewEn, judulEn, cacheMap alias Latin person, dan posterEn.
  */
 export function adaptasiDetailTv(
   raw: RawTvDetail,
   fallbackOverviewEn?: string | null,
   judulEn?: string | null,
-  cacheMap?: Map<number, string>
+  cacheMap?: Map<number, string>,
+  posterEn?: string | null
 ): DetailTontonan {
-  // Ambil kreator serial dari created_by, hapus duplikasi berdasarkan ID
-  const kreatorRaw = raw.created_by || [];
-  const pembuatList: Pembuat[] = [];
-  const idKreatorSet = new Set<number>();
+  // Ambil kreator/sutradara serial sesuai hierarki prioritas
+  const { nama: kreatorNama, tipe: tipePembuat, pembuatList } = cariPembuatSerialTv(raw, cacheMap);
 
-  for (const k of kreatorRaw) {
-    if (!idKreatorSet.has(k.id)) {
-      idKreatorSet.add(k.id);
-      const namaLatin = pilihNamaLatin(k.name, k.id, raw.original_language, cacheMap);
-      pembuatList.push({ id: k.id, nama: namaLatin });
-    }
-  }
-
-  const kreatorNama = pembuatList.map((p) => p.nama).join(', ') || TEKS_KOSONG;
-
-  // Format durasi per episode jika tersedia
+  // Menghitung durasi serial TV: episode_run_time -> last_episode_to_air.runtime -> next_episode_to_air.runtime
   let durasiTeks = TEKS_KOSONG;
   if (raw.episode_run_time && raw.episode_run_time.length > 0 && raw.episode_run_time[0] > 0) {
     durasiTeks = `${raw.episode_run_time[0]} Menit / Episode`;
+  } else if (raw.last_episode_to_air?.runtime && raw.last_episode_to_air.runtime > 0) {
+    durasiTeks = `${raw.last_episode_to_air.runtime} Menit / Episode`;
+  } else if (raw.next_episode_to_air?.runtime && raw.next_episode_to_air.runtime > 0) {
+    durasiTeks = `${raw.next_episode_to_air.runtime} Menit / Episode`;
   }
 
   // Ambil daftar pemain utama: hapus duplikat jika nama dan peran yang sama muncul lebih dari satu kali
@@ -487,19 +855,22 @@ export function adaptasiDetailTv(
   // Tentukan judul Latin berdasarkan prioritas
   const judul = pilihJudulLatin(raw.name, judulEn, raw.original_name);
 
+  // Tentukan poster terbaik sesuai hierarki fallback bertingkat
+  const posterPath = getUrlPoster(pilihPosterDetail(raw, posterEn));
+
   return {
     id: raw.id,
     jenis: 'tv',
     judul,
     judulAsli: raw.original_name?.trim() || null,
-    posterPath: getUrlPoster(raw.poster_path),
+    posterPath,
     tahun: ambilTahunDariTanggal(raw.first_air_date),
     rating: typeof raw.vote_average === 'number' ? Number(raw.vote_average.toFixed(1)) : 0,
     sinopsis,
     catatanSinopsis,
     durasi: durasiTeks,
     sutradaraAtauKreator: kreatorNama,
-    tipePembuat: 'Kreator',
+    tipePembuat,
     pembuatList,
     pemain,
     genre,

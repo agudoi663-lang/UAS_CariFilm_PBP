@@ -178,8 +178,12 @@ export default function LayarDetailTontonan() {
               </View>
               <Text style={styles.titikPemisah}>•</Text>
               <Text style={styles.teksMetadata}>{detail.tahun}</Text>
-              <Text style={styles.titikPemisah}>•</Text>
-              <Text style={styles.teksMetadata}>{detail.durasi}</Text>
+              {detail.durasi && detail.durasi !== 'Data belum tersedia' && (
+                <>
+                  <Text style={styles.titikPemisah}>•</Text>
+                  <Text style={styles.teksMetadata}>{detail.durasi}</Text>
+                </>
+              )}
               <Text style={styles.titikPemisah}>•</Text>
               <View style={styles.badgeJenis}>
                 <Text style={styles.teksBadgeJenis}>
