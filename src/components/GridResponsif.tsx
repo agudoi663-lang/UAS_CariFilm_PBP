@@ -11,9 +11,10 @@ import { KartuTontonan } from './KartuTontonan';
 interface GridResponsifProps {
   items?: ItemTontonan[];
   children?: React.ReactNode;
+  onItemPress?: (item: ItemTontonan) => void;
 }
 
-export function GridResponsif({ items, children }: GridResponsifProps) {
+export function GridResponsif({ items, children, onItemPress }: GridResponsifProps) {
   const { width } = useWindowDimensions();
   const isWeb = width >= LAYOUT.breakpointWeb;
   const jumlahKolom = isWeb ? 4 : 2;
@@ -30,7 +31,10 @@ export function GridResponsif({ items, children }: GridResponsifProps) {
         {items
           ? items.map((item) => (
               <View key={`${item.jenis}-${item.id}`} style={{ width: lebarKolom }}>
-                <KartuTontonan item={item} />
+                <KartuTontonan
+                  item={item}
+                  onPress={onItemPress ? () => onItemPress(item) : undefined}
+                />
               </View>
             ))
           : children}

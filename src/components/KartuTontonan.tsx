@@ -17,12 +17,16 @@ import { ItemTontonan } from '@/types/tmdb';
 
 interface KartuTontonanProps {
   item: ItemTontonan;
+  onPress?: () => void;
 }
 
-export function KartuTontonan({ item }: KartuTontonanProps) {
+export function KartuTontonan({ item, onPress }: KartuTontonanProps) {
   const router = useRouter();
 
   const handleKlik = () => {
+    // Jalankan aksi tambahan jika ada (misal penyimpanan riwayat pencarian)
+    onPress?.();
+
     // Navigasi ke rute detail dengan jenis ('movie' | 'tv') dan id
     router.push({
       pathname: '/detail/[jenis]/[id]',
