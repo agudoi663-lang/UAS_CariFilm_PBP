@@ -1,10 +1,10 @@
 // src/app/genre/[jenis]/[id].tsx
 // Rute Eksplorasi Genre (/genre/:jenis/:id):
-// 1. Kontrol urutan: A-Z, Z-A, Tahun Rilis (Terbaru).
-// 2. Tombol Acak: Mengambil nomor halaman acak (hingga 500), memilih judul acak, lalu menavigasi ke /detail/:jenis/:id.
-// 3. Filter tahun rilis (Semua Tahun, 2026, 2025, 2024, dst.).
-// 4. Pengelompokan per tahun lebih dulu, lalu urutan A-Z/Z-A/Tahun diterapkan di dalam tiap kelompok tahun.
-//    Bila filter tahun tertentu dipilih, hanya ada satu kelompok tahun yang tampil.
+// 1. Menentukan judul dan menandai genre terpilih langsung dari daftar genre resmi TMDB (/genre/{jenis}/list, id-ID)
+//    berdasarkan ID rute (parameter query nama hanya dipakai sebagai cadangan bila ID tidak ada di daftar).
+// 2. Menampilkan pintasan daftar genre sesuai jenis (Film / Serial TV) yang otomatis tergulir ke genre aktif.
+// 3. Kontrol urutan (A-Z, Z-A, Tahun), filter tahun rilis, pengelompokan per tahun, dan tombol Tontonan Acak.
+// 4. Tombol Kembali menggunakan router.canGoBack() untuk pulang ke detail/asal, atau ke beranda bila tanpa riwayat.
 
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
@@ -17,20 +17,29 @@ import {
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { BarisFilterGenre } from '@/components/BarisFilterGenre';
+import { DaftarGenrePintasan, getDaftarGenreFallback } from '@/components/DaftarGenrePintasan';
 import { GridResponsif } from '@/components/GridResponsif';
 import { StatusTampilan } from '@/components/StatusTampilan';
 import { FONT, LAYOUT, RADIUS, SPASI, UKURAN_FONT, WARNA } from '@/constants/tema';
-import { ambilTontonanAcak, ambilTontonanGenre } from '@/services/tmdbApi';
-import { ItemTontonan, JenisTontonan, UrutanFilter } from '@/types/tmdb';
+import { ambilDaftarGenre, ambilTontonanAcak, ambilTontonanGenre } from '@/services/tmdbApi';
+import { Genre, ItemTontonan, JenisTontonan, UrutanFilter } from '@/types/tmdb';
 
 export default function LayarEksplorasiGenre() {
   const { jenis, id, nama } = useLocalSearchParams<{
-    jenis: JenisTontonan;
+    jenis: string;
     id: string;
     nama?: string;
   }>();
 
   const router = useRouter();
+
+  // Pastikan jenis selalu salah satu dari 'movie' atau 'tv' agar daftar genre film dan TV tidak pernah tertukar
+  const jenisValid: JenisTontonan = jenis === 'tv' ? 'tv' : 'movie';
+  const idNumerik = Number(id);
+  const idValid = Number.isInteger(idNumerik) && idNumerik > 0 ? idNumerik : undefined;
+
+  // State daftar genre resmi dari /genre/{jenis}/list (id-ID)
+  const [daftarGenreResmi, setDaftarGenreResmi] = useState<Genre[]>([]);
 
   // State filter & urutan
   const [urutanAktif, setUrutanAktif] = useState<UrutanFilter>('tahun');
@@ -40,28 +49,80 @@ export default function LayarEksplorasiGenre() {
   const [daftarItem, setDaftarItem] = useState<ItemTontonan[]>([]);
   const [loading, setLoading] = useState(true);
   const [pesanError, setPesanError] = useState<string | null>(null);
+  const [percobaanUlang, setPercobaanUlang] = useState(0);
 
   // State tombol acak
   const [loadingAcak, setLoadingAcak] = useState(false);
 
-  // Memuat data discover genre dari TMDB
-  const muatDataGenre = useCallback(async () => {
-    if (!jenis || !id) return;
-    setLoading(true);
-    setPesanError(null);
-    try {
-      const hasil = await ambilTontonanGenre(jenis, id, tahunAktif);
-      setDaftarItem(hasil.items);
-    } catch (err) {
-      setPesanError(err instanceof Error ? err.message : 'Gagal memuat tontonan pada genre ini.');
-    } finally {
-      setLoading(false);
-    }
-  }, [jenis, id, tahunAktif]);
-
+  // Ambil daftar genre resmi TMDB (id-ID) sesuai jenis rute agar judul & chip aktif akurat walau halaman di-refresh
   useEffect(() => {
+    let aktif = true;
+    const controller = new AbortController();
+    setDaftarGenreResmi([]);
+
+    async function muatDaftarGenreResmi() {
+      try {
+        const data = await ambilDaftarGenre(jenisValid, controller.signal);
+        if (aktif && data.length > 0) {
+          setDaftarGenreResmi(data);
+        }
+      } catch {
+        // Biarkan kosong agar memakai daftar cadangan untuk jenis terkait tanpa menghentikan halaman
+      }
+    }
+
+    muatDaftarGenreResmi();
+
+    return () => {
+      aktif = false;
+      controller.abort();
+    };
+  }, [jenisValid]);
+
+  const daftarGenreTampil = useMemo(
+    () => (daftarGenreResmi.length > 0 ? daftarGenreResmi : getDaftarGenreFallback(jenisValid)),
+    [daftarGenreResmi, jenisValid]
+  );
+
+  // Cari genre berdasarkan ID dari daftar TMDB (parameter nama hanya menjadi cadangan bila ID tidak ada di daftar)
+  const genreTerpilih = useMemo(
+    () => (idValid !== undefined ? daftarGenreTampil.find((g) => g.id === idValid) : undefined),
+    [daftarGenreTampil, idValid]
+  );
+
+  const judulGenre = genreTerpilih?.nama || nama?.trim() || 'Tontonan Pilihan';
+
+  // Memuat data discover genre dari TMDB dengan AbortController untuk mencegah race condition saat ganti genre cepat
+  useEffect(() => {
+    if (!id) return;
+    let aktif = true;
+    const controller = new AbortController();
+
+    async function muatDataGenre() {
+      setLoading(true);
+      setPesanError(null);
+      try {
+        const hasil = await ambilTontonanGenre(jenisValid, id, tahunAktif, controller.signal);
+        if (aktif) {
+          setDaftarItem(hasil.items);
+          setLoading(false);
+        }
+      } catch (err) {
+        if (err instanceof Error && err.name === 'AbortError') return;
+        if (aktif) {
+          setPesanError(err instanceof Error ? err.message : 'Gagal memuat tontonan pada genre ini.');
+          setLoading(false);
+        }
+      }
+    }
+
     muatDataGenre();
-  }, [muatDataGenre]);
+
+    return () => {
+      aktif = false;
+      controller.abort();
+    };
+  }, [jenisValid, id, tahunAktif, percobaanUlang]);
 
   // Logika Pengelompokan per Tahun Lebih Dulu, lalu Pengurutan di Dalam Tiap Kelompok
   // Sesuai aturan wajib tambahan poin 3
@@ -107,10 +168,10 @@ export default function LayarEksplorasiGenre() {
 
   // Menangani aksi tombol Acak (US-05)
   const handleAksiAcak = async () => {
-    if (!jenis || !id) return;
+    if (!id) return;
     setLoadingAcak(true);
     try {
-      const itemAcak = await ambilTontonanAcak(jenis, id, tahunAktif);
+      const itemAcak = await ambilTontonanAcak(jenisValid, id, tahunAktif);
       // Langsung arahkan pengguna ke rute detail item yang terpilih secara acak
       router.push({
         pathname: '/detail/[jenis]/[id]',
@@ -123,6 +184,27 @@ export default function LayarEksplorasiGenre() {
     }
   };
 
+  // Mengganti genre aktif di dalam halaman eksplorasi menggunakan replace
+  // agar tombol Kembali / browser Back tetap membawa pengguna pulang ke halaman detail sebelumnya
+  const handlePilihGenreLain = useCallback(
+    (genre: Genre, jenisDipilih: JenisTontonan) => {
+      router.replace({
+        pathname: '/genre/[jenis]/[id]',
+        params: { jenis: jenisDipilih, id: String(genre.id), nama: genre.nama },
+      });
+    },
+    [router]
+  );
+
+  // Kembali ke halaman sebelumnya (misal detail) bila ada riwayat; jika halaman dibuka langsung, menuju beranda
+  const handleKembali = useCallback(() => {
+    if (router.canGoBack()) {
+      router.back();
+    } else {
+      router.replace('/');
+    }
+  }, [router]);
+
   return (
     <ScrollView
       style={styles.layar}
@@ -132,7 +214,7 @@ export default function LayarEksplorasiGenre() {
         {/* Tombol Kembali */}
         <Pressable
           style={({ pressed }) => [styles.tombolKembali, pressed && styles.ditekan]}
-          onPress={() => router.back()}
+          onPress={handleKembali}
         >
           <Ionicons name="arrow-back" size={20} color={WARNA.teksUtama} />
           <Text style={styles.teksKembali}>Kembali</Text>
@@ -141,12 +223,22 @@ export default function LayarEksplorasiGenre() {
         {/* Judul Layar Genre */}
         <View style={styles.headerArea}>
           <Text style={styles.judulLayar}>
-            Genre: {nama || 'Tontonan Pilihan'}
+            Genre: {judulGenre}
           </Text>
           <Text style={styles.subjudulLayar}>
-            Kategori {jenis === 'movie' ? 'Film Layar Lebar' : 'Serial TV'}
+            Kategori {jenisValid === 'movie' ? 'Film Layar Lebar' : 'Serial TV'}
           </Text>
         </View>
+
+        {/* Baris Pilihan Genre (Menandai & Menggulir Otomatis ke Genre Terpilih) */}
+        <DaftarGenrePintasan
+          jenisAktif={jenisValid}
+          genreAktifId={genreTerpilih ? genreTerpilih.id : undefined}
+          sembunyikanSaklarJenis
+          daftarGenreEksternal={daftarGenreTampil}
+          onPilihGenre={handlePilihGenreLain}
+          judulBagian={jenisValid === 'movie' ? 'Daftar Genre Film' : 'Daftar Genre Serial TV'}
+        />
 
         {/* Komponen Baris Kontrol Filter, Urutan, dan Tombol Acak */}
         <BarisFilterGenre
@@ -165,7 +257,7 @@ export default function LayarEksplorasiGenre() {
           <StatusTampilan
             tipe="error"
             pesan={pesanError}
-            onCobaLagi={muatDataGenre}
+            onCobaLagi={() => setPercobaanUlang((c) => c + 1)}
           />
         ) : kelompokPerTahun.length === 0 ? (
           <StatusTampilan
@@ -222,6 +314,7 @@ const styles = StyleSheet.create({
     borderRadius: RADIUS.kapsul,
     borderWidth: 1,
     borderColor: WARNA.garisTepi,
+    cursor: 'pointer',
   },
   teksKembali: {
     fontFamily: FONT.semiBold,
@@ -229,7 +322,7 @@ const styles = StyleSheet.create({
     color: WARNA.teksUtama,
   },
   headerArea: {
-    marginBottom: SPASI.m,
+    marginBottom: SPASI.s,
   },
   judulLayar: {
     fontFamily: FONT.bold,

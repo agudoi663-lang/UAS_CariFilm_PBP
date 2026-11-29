@@ -15,13 +15,53 @@ import {
   View,
   useWindowDimensions,
 } from 'react-native';
-import { useLocalSearchParams, useRouter } from 'expo-router';
+import { Link, useLocalSearchParams, useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { StatusTampilan } from '@/components/StatusTampilan';
 import { FONT, LAYOUT, RADIUS, SPASI, UKURAN_FONT, WARNA } from '@/constants/tema';
 import { useFavorit } from '@/hooks/useFavorit';
 import { ambilDetail, resolusiNamaLatinDetail } from '@/services/tmdbApi';
-import { DetailTontonan, JenisTontonan } from '@/types/tmdb';
+import { DetailTontonan, Genre, JenisTontonan } from '@/types/tmdb';
+
+/**
+ * Chip genre interaktif pada halaman detail.
+ * Menggunakan Link asChild dengan style datar (StyleSheet.flatten) agar selaras dengan Slot Expo Router
+ * di Web (render tag <a>, kursor tangan, hover) maupun Mobile (efek tekan, area sentuh lega, aksesibilitas link).
+ */
+function ChipGenreTautan({ genre, jenis }: { genre: Genre; jenis: JenisTontonan }) {
+  const [sedangHover, setSedangHover] = useState(false);
+  const [sedangTekan, setSedangTekan] = useState(false);
+
+  const gayaChip = StyleSheet.flatten([
+    styles.chipGenre,
+    sedangHover && styles.chipGenreHover,
+    sedangTekan && styles.chipGenreDitekan,
+    sedangTekan && styles.ditekan,
+  ]);
+
+  return (
+    <Link
+      href={{
+        pathname: '/genre/[jenis]/[id]',
+        params: { jenis, id: String(genre.id), nama: genre.nama },
+      }}
+      asChild
+    >
+      <Pressable
+        style={gayaChip}
+        onHoverIn={() => setSedangHover(true)}
+        onHoverOut={() => setSedangHover(false)}
+        onPressIn={() => setSedangTekan(true)}
+        onPressOut={() => setSedangTekan(false)}
+        hitSlop={SPASI.s}
+        accessibilityRole="link"
+        accessibilityLabel={`Lihat daftar ${jenis === 'movie' ? 'film' : 'serial TV'} genre ${genre.nama}`}
+      >
+        <Text style={styles.teksChipGenre}>{genre.nama}</Text>
+      </Pressable>
+    </Link>
+  );
+}
 
 export default function LayarDetailTontonan() {
   const { jenis, id } = useLocalSearchParams<{ jenis: JenisTontonan; id: string }>();
@@ -192,13 +232,11 @@ export default function LayarDetailTontonan() {
               </View>
             </View>
 
-            {/* Daftar Chip Genre */}
+            {/* Daftar Chip Genre (Dapat ditekan menuju halaman eksplorasi genre terkait) */}
             {detail.genre.length > 0 && (
               <View style={styles.wadahGenreChips}>
                 {detail.genre.map((g) => (
-                  <View key={g.id} style={styles.chipGenre}>
-                    <Text style={styles.teksChipGenre}>{g.nama}</Text>
-                  </View>
+                  <ChipGenreTautan key={g.id} genre={g} jenis={detail.jenis} />
                 ))}
               </View>
             )}
@@ -461,9 +499,18 @@ const styles = StyleSheet.create({
     backgroundColor: WARNA.kartu,
     borderColor: WARNA.garisTepi,
     borderWidth: 1,
-    paddingVertical: 4,
-    paddingHorizontal: SPASI.s,
+    paddingVertical: SPASI.s,
+    paddingHorizontal: SPASI.m,
     borderRadius: RADIUS.kapsul,
+    cursor: 'pointer',
+  },
+  chipGenreHover: {
+    backgroundColor: WARNA.placeholder,
+    borderColor: WARNA.aksen,
+  },
+  chipGenreDitekan: {
+    backgroundColor: WARNA.placeholder,
+    borderColor: WARNA.aksen,
   },
   teksChipGenre: {
     fontFamily: FONT.regular,
